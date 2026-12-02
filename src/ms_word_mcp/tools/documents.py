@@ -16,10 +16,27 @@ SAVE_FORMATS = {".docx": 16, ".docm": 13, ".dotx": 14, ".doc": 0, ".rtf": 6,
                 ".txt": 2, ".pdf": 17, ".odt": 23, ".htm": 8, ".html": 8}
 
 
+def extensions_state() -> dict:
+    """Which extensions for third-party add-ins are on (extensions/__init__.py)."""
+    from .. import extensions
+
+    return extensions.state()
+
+
 def vba_bridge_state(word) -> str:
     """Whether the VBA bridge (backend/bridge.py) works in this Word."""
     vba = getattr(word, "vba", None)
     return vba.state() if vba is not None else "off (this server has none)"
+
+
+def vba_bridge_version(word) -> str | None:
+    """The version of the bridge's template this server loads (BRIDGE_VERSION in
+    WordMcpBridge.bas), so a session can tell which one it has; None without one."""
+    if getattr(word, "vba", None) is None:
+        return None
+    from ..backend import bridge
+
+    return bridge.VERSION
 
 
 def _doc_summary(doc) -> dict:
@@ -58,6 +75,8 @@ def _get_app_info_impl():
         "target_document": word.target_full_name,
         "started_by_server": word.launched_by_us,
         "vba_bridge": vba_bridge_state(word),
+        "vba_bridge_version": vba_bridge_version(word),
+        "extensions": extensions_state(),
     }
 
 
