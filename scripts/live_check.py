@@ -298,6 +298,7 @@ def run_steps(path: str) -> None:
     run_find_bridge_steps()
     run_mac_gap_steps()
     run_revision_steps()
+    run_balloon_steps()
     run_link_steps()
     run_shape_steps()
     run_view_steps()
@@ -761,6 +762,78 @@ def run_note_steps() -> None:
              check=lambda o: o["paragraphs"][0]["text"] == "Alpha beta gamma.\x02")
         step("close the document of notes", documents._close_document_impl, False)
     finally:
+        call_document.reset(token)
+
+
+def run_balloon_steps() -> None:
+    """Changes shown in balloons: Word leaves deleted words out of the text and
+    counts a deleted paragraph as part of the next, so a call switches its
+    document to deletions inline, and back after it (Worker.deletions_inline)."""
+    from ms_word_mcp.tools import _vba
+
+    other = step("a document shown with balloons", documents._create_document_impl, None, None)
+    if "error" in other:
+        return
+    name = other["full_name"]
+    token = call_document.set(name)
+    try:
+        view = _vba.Remote(name, "Windows/Item(n1)/View")
+        try:
+            view.MarkupMode = 0
+        except Exception as exc:  # noqa: BLE001 - no bridge: nothing to test here
+            record("balloons set on the window", False, str(exc))
+            return
+        step("a read in balloons", text._get_paragraphs_impl, 1, 1, False)
+        saved, mode = _vba.Remote(name).Saved, view.MarkupMode
+        record("the switch leaves the document unchanged, and balloons back",
+               bool(saved) and mode == 0, {"Saved": saved, "MarkupMode": mode})
+        step("three paragraphs", text._insert_paragraphs_impl,
+             [{"text": t, "style": "Normal"} for t in ("First", "Second to go", "Words to strike out stay.")],
+             None, None)
+        step("track changes on", revisions._set_track_changes_impl, True, undo="Track changes")
+        step("paragraph 2 deleted", text._delete_paragraphs_impl, 2, 2, undo="Delete paragraphs")
+        step("words of paragraph 3 deleted", text._find_replace_impl, "to strike out ", "", True, False,
+             False, undo="Find and replace", check=lambda o: o.get("replaced") == 1)
+        step("track changes off", revisions._set_track_changes_impl, False, undo="Track changes")
+        step("the deleted paragraph keeps its place, and the deleted words read",
+             text._get_paragraphs_impl, 1, 3, False,
+             check=lambda o: o.get("count") == 3
+             and [(p["text"], p.get("deleted_text"), p.get("deleted")) for p in o["paragraphs"]]
+             == [("First", None, None), ("", "Second to go", True), ("Words stay.", "to strike out ", None)])
+        step("with detail too", text._get_paragraphs_impl, 3, 3, True,
+             check=lambda o: o["paragraphs"][0].get("deleted_text") == "to strike out ")
+        folder = test_folder()
+        folder.mkdir(exist_ok=True)
+        # Saved under another name in the call: the balloons come back on the
+        # document under its new name (the Mac's bridge knows it by name).
+        renamed = folder / "balloons-renamed.docx"
+        if renamed.exists():
+            renamed.unlink()
+        saved = step("saved under another name, in balloons", documents._save_document_as_impl,
+                     str(renamed), True, None, None, False,
+                     check=lambda o: o.get("bytes", 0) > 0 and o.get("document"))
+        if "error" not in saved:
+            name = saved["document"]
+            call_document.reset(token)
+            token = call_document.set(name)
+            view = _vba.Remote(name, "Windows/Item(n1)/View")
+            mode = view.MarkupMode
+            record("balloons back on the document under its new name", mode == 0, {"MarkupMode": mode})
+        # A PDF with markup is drawn as the user sees the document: deletions in
+        # balloons in the margin here, struck through in the text in the next
+        # (each is looked at, the two compared).
+        step("a PDF with markup, drawn in balloons", documents._save_document_as_impl,
+             str(folder / "balloons-markup.pdf"), True, None, None, True,
+             check=lambda o: o.get("markup") is True and o.get("bytes", 0) > 0)
+        mode = view.MarkupMode
+        record("the window is in balloons again after the calls", mode == 0, {"MarkupMode": mode})
+        view.MarkupMode = 2
+        step("the same with deletions inline, drawn inline", documents._save_document_as_impl,
+             str(folder / "inline-markup.pdf"), True, None, None, True,
+             check=lambda o: o.get("markup") is True and o.get("bytes", 0) > 0)
+    finally:
+        # Closed whatever failed above, so the steps after these do not land on it.
+        step("close the document shown with balloons", documents._close_document_impl, False)
         call_document.reset(token)
 
 

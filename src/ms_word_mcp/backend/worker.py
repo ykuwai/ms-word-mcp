@@ -21,6 +21,7 @@ set up, how to tell that Word is busy, and how to connect.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import logging
 import queue
@@ -61,6 +62,11 @@ class _Job:
     undo: str | None
     future: Future = field(default_factory=Future)
     dequeued: threading.Event = field(default_factory=threading.Event)
+
+
+#: View.MarkupMode: tracked changes in balloons, and deletions inline (comments
+#: and formatting still in balloons).
+BALLOON_REVISIONS, MIXED_REVISIONS = 0, 2
 
 
 class Worker:
@@ -201,7 +207,9 @@ class Worker:
                 started = True
             self._local.document = job.document
             try:
-                job.future.set_result(self.run_call(job))
+                with self.deletions_inline():
+                    result = self.run_call(job)
+                job.future.set_result(result)
                 return
             except BaseException as exc:  # noqa: BLE001 - every outcome reaches the caller
                 if not self.is_busy_error(exc):
@@ -223,6 +231,41 @@ class Worker:
             time.sleep(min(self.busy_backoff[min(attempt, len(self.busy_backoff) - 1)],
                            remaining))
             attempt += 1
+
+    def deletions_inline(self):
+        """While a call runs, the call's document shows tracked deletions inline.
+
+        With changes shown in balloons (View.MarkupMode, wdBalloonRevisions),
+        Word leaves deleted words out of the document's text and does not count
+        a deleted paragraph as one of its own: it reads as part of the next, so
+        paragraph numbers would depend on the user's view (measured on both
+        platforms, docs/PROBES.md). Subclasses switch such a window to deletions
+        inline (wdMixedRevisions: comments and formatting stay in balloons) for
+        the call, and back after it, keeping the views switched in
+        self._local.switched for user_view(). Never raises: a call is not
+        refused for it.
+        """
+        return contextlib.nullcontext()
+
+    @contextlib.contextmanager
+    def user_view(self):
+        """Within a call, the views deletions_inline() switched shown as the user
+        had them (balloons), and switched again after: for what draws the
+        document as the user sees it, such as a PDF with its markup. Never raises."""
+        views = list(getattr(self._local, "switched", None) or [])
+        for view in views:
+            try:
+                view.MarkupMode = BALLOON_REVISIONS
+            except Exception:  # noqa: BLE001 - the window closed during the call
+                logger.debug("Could not show the balloons for the call", exc_info=True)
+        try:
+            yield
+        finally:
+            for view in views:
+                try:
+                    view.MarkupMode = MIXED_REVISIONS
+                except Exception:  # noqa: BLE001
+                    logger.debug("Could not show deletions inline again", exc_info=True)
 
     def run_call(self, job: _Job) -> Any:
         """Run the job's function. Subclasses wrap it in an undo step."""
