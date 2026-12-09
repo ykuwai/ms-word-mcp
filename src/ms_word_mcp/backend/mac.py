@@ -10,13 +10,16 @@ tools/_platform.py.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import subprocess
 
 from .documents import OpenDocument, pick_document
-from .worker import Worker
+from .worker import BALLOON_REVISIONS, MIXED_REVISIONS, Worker
 
 logger = logging.getLogger(__name__)
+
+#: View.MarkupMode, as in backend/com.py (Worker.deletions_inline).
 
 BUNDLE_ID = "com.microsoft.Word"
 
@@ -144,6 +147,80 @@ class MacWord(Worker):
                 full = name  # never saved
             out.append(OpenDocument(i, name, full))
         return out
+
+    @contextlib.contextmanager
+    def deletions_inline(self):
+        """Worker.deletions_inline, through the VBA bridge: Word for Mac's
+        scripting has no View.MarkupMode. Without the bridge, nothing is switched."""
+        from . import bridge as _bridge
+
+        view = None
+        try:
+            name = self._call_document_name() if _bridge.enabled() else None
+            if name is not None:
+                from ..tools import _vba
+
+                remote = _vba.Remote(name, "Windows/Item(n1)/View")
+                try:
+                    mode = remote.MarkupMode
+                except _bridge.Unavailable as exc:
+                    if _bridge.NOT_FOUND not in str(exc):
+                        raise
+                    # a name the tools resolve (no extension, say), not the macros
+                    name = pick_document(self.open_documents(), name).full_name
+                    remote = _vba.Remote(name, "Windows/Item(n1)/View")
+                    mode = remote.MarkupMode
+                if mode == BALLOON_REVISIONS:
+                    remote.MarkupMode = MIXED_REVISIONS
+                    view = remote
+        except Exception:  # noqa: BLE001 - no document, or no bridge: nothing to switch
+            logger.debug("Could not check the view's markup", exc_info=True)
+        self._local.switched = [view] if view is not None else []
+        try:
+            yield
+        finally:
+            self._local.switched = []
+            if view is not None:
+                self._balloons_back(view, name)
+
+    def _balloons_back(self, view, name) -> None:
+        """Balloons back on the view deletions_inline switched. The bridge knows
+        a document by its name, so after a call that saved it under another
+        (word_save_document_as), the view is found again by the name the call
+        left as the target. Never raises: a document closed by the call has no
+        view to put back."""
+        from . import bridge as _bridge
+        from ..tools import _vba
+
+        try:
+            view.MarkupMode = BALLOON_REVISIONS
+            return
+        except _bridge.Unavailable as exc:
+            # The bridge says "cannot find this document by its name (No open
+            # document is called ...)" as Unavailable (bridge.call).
+            renamed = self.target_full_name
+            if not (_bridge.NOT_FOUND in str(exc) and renamed and renamed != name):
+                logger.debug("Could not put the balloons back", exc_info=True)
+                return
+        except Exception:  # noqa: BLE001 - Word quit during the call
+            logger.debug("Could not put the balloons back", exc_info=True)
+            return
+        try:
+            _vba.Remote(renamed, "Windows/Item(n1)/View").MarkupMode = BALLOON_REVISIONS
+        except Exception:  # noqa: BLE001 - the document closed during the call
+            logger.debug("Could not put the balloons back on %s", renamed, exc_info=True)
+
+    def _call_document_name(self) -> str | None:
+        """The name of the document the call works on, or None if none is open.
+
+        The one the call names, or the target, is passed on as it is: the
+        bridge's FindDocument knows a document by its name or full name, so
+        Word's list of documents is asked for only when there is neither."""
+        wanted = self.wanted_document or self.target_full_name
+        if wanted:
+            return wanted
+        docs = self.open_documents()
+        return docs[0].full_name if docs else None
 
     def document(self):
         app = self.get_app()
