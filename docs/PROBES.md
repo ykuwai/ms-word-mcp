@@ -657,3 +657,13 @@ document, as an agent drew a diagram:
 | The headers' and footers' shapes, while a shape is made in the body | Read 4 times a shape (checking the name, before and after making it, its number) | Read once |
 | A shape with text | 1.6 to 2.2 s, 170 to 242 events, about 9 more with each shape there | 1.2 s, 123 to 135 |
 | An arrow | 2.0 to 2.5 s, 213 to 276 events | 1.0 s, 98 to 105 |
+
+## Reading a style back (Word for Mac 16.114, 2026-12-11)
+
+| What | Measured |
+|---|---|
+| `properties` of a style, its `font object` and its `paragraph format` | One event each, 8 to 70 ms, every property the server reads in it |
+| The same values asked one by one, for the 373 styles of a new document (93 paragraph, 29 character, 247 table, 4 list) | 9,599 values, each the same as in `properties`; 79.7 s against 7.1 s |
+| `word_get_style`, the 122 paragraph and character styles | The same answers; 0.43 s a style instead of 0.87 s |
+| `word_set_style` on Normal (font) | 1.13 s and 104 events before; 0.7 s and 44 after |
+| `count` of `Word styles` | -1708; `name local of every Word style` answers the names |
