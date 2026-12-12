@@ -251,7 +251,14 @@ def _kept_read_only(full_name) -> bool:
     """Whether word_open_document opened this file with read_only (see open_document)."""
     from ..backend.documents import full_name_key
 
-    return full_name_key(full_name) in backend.word.kept_read_only
+    return bool(_read_only_keys(full_name) & backend.word.kept_read_only)
+
+
+def _read_only_keys(full_name) -> set:
+    """A file's keys in kept_read_only: as Word names it, and its real path."""
+    from ..backend.documents import full_name_key
+
+    return {full_name_key(full_name), full_name_key(os.path.realpath(full_name))}
 
 
 def _refuse_saving_over(doc, what: str) -> None:
@@ -813,7 +820,9 @@ def _matches_until(doc, find, match_case, whole_word, deadline, within=None):
         units += _u16(between, m.start() - counted) - between.count("\x07")
         counted = m.start()
         start = base + units + drift
-        length = _u16(m.group(0), len(m.group(0)))
+        # A cell's end in the match ("\r\x07", from a selection read back) is one
+        # character in Word, as before it.
+        length = _u16(m.group(0), len(m.group(0))) - m.group(0).count("\x07")
         if exact:
             found.append((start, start + length))
         else:
@@ -1249,9 +1258,7 @@ def _word_opens_without_asking(path) -> bool:
 
 
 def _forget_read_only(full_name) -> None:
-    from ..backend.documents import full_name_key
-
-    backend.word.kept_read_only.discard(full_name_key(full_name))
+    backend.word.kept_read_only.difference_update(_read_only_keys(full_name))
 
 
 def _open_as_finder_does(word, path, before):
@@ -1304,6 +1311,8 @@ def open_document(path, read_only, visible):
     app = word.get_app(allow_launch=True)
     for d in word.open_documents():
         if full_name_key(d.full_name) == full_name_key(path):
+            if read_only:  # asked for again after an open that ran out of time
+                word.kept_read_only.update(_read_only_keys(d.full_name))
             word.target_full_name = d.full_name
             return {"success": True, **_summary(app.documents[d.index]),
                     "already_open": True}
@@ -1315,6 +1324,8 @@ def open_document(path, read_only, visible):
     finder = not _word_opens_without_asking(path)
     try:
         if finder:
+            if read_only:  # kept from now: the open may end after this call gives up
+                word.kept_read_only.update(_read_only_keys(path))
             opened = _open_as_finder_does(word, path, before)
         else:
             app.open(file_name=path, read_only=read_only, add_to_recent_files=False)
@@ -1326,9 +1337,10 @@ def open_document(path, read_only, visible):
     finally:
         app.automation_security.set(was)
     if read_only and finder:
-        word.kept_read_only.add(full_name_key(opened.full_name))
+        word.kept_read_only.update(_read_only_keys(opened.full_name))
     else:  # Word keeps it read-only itself, or it was closed in Word since: it may save
-        word.kept_read_only.discard(full_name_key(opened.full_name))
+        _forget_read_only(opened.full_name)
+        _forget_read_only(path)
     word.target_full_name = opened.full_name
     doc = app.documents[opened.index]
     return {"success": True, **_summary(doc), "paragraphs": _count(doc),

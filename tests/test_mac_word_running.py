@@ -21,6 +21,7 @@ def _word(monkeypatch, pgrep_pids):
         return types.SimpleNamespace(returncode=0 if pgrep_pids else 1, stdout=out)
 
     monkeypatch.setattr(mac.subprocess, "run", fake_run)
+    monkeypatch.setattr(mac, "_pid_path", lambda pid: "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word")
     word = object.__new__(mac.MacWord)
     word._pids = ()
     word.app = None
@@ -98,9 +99,24 @@ def test_pgrep_failing_answers_not_running(monkeypatch):
     assert word._pids == ()
 
 
+def test_a_number_given_to_another_program_is_not_word(monkeypatch):
+    """Word quit and its process number went to another program (Codex's review
+    of #64): the kernel names that program, so the server connects again."""
+    pids = [4242]
+    word, _ = _word(monkeypatch, pids)
+    _alive(monkeypatch, {4242})
+    word._word_running()
+    word.app = object()
+    monkeypatch.setattr(mac, "_pid_path", lambda pid: "/usr/libexec/something")
+    monkeypatch.setattr(word, "connect", lambda allow_launch=False: "new")
+    assert word.get_app() == "new"
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="on Windows os.kill ends the process")
-def test_the_real_check_finds_this_process():
-    """os.kill(pid, 0) on a live process answers that it runs."""
+def test_the_real_check_finds_this_process_and_that_it_is_not_word():
+    """os.kill(pid, 0) finds a live process, and the kernel names its program:
+    this test's Python, so not Word."""
+    assert "python" in mac._pid_path(os.getpid()).lower()
     word = object.__new__(mac.MacWord)
     word._pids = (os.getpid(),)
-    assert word._still_running() is True
+    assert word._still_running() is False

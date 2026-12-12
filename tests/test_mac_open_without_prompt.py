@@ -258,3 +258,20 @@ def test_save_as_onto_a_read_only_file_by_another_path_to_it_is_refused(word, tm
     link.symlink_to(tmp_path)
     with pytest.raises(ValueError, match="opened with read_only"):
         mac.save_document_as(str(link / "report.docx"), overwrite=True)
+
+
+def test_read_only_holds_when_the_open_ends_after_the_call_gave_up(word, tmp_path, monkeypatch):
+    """Word showed a dialog past OPEN_WAIT; answered, the file opens writable and
+    the call is made again with read_only, as the error says."""
+    path = _file(tmp_path)
+    monkeypatch.setattr(mac.subprocess, "run",
+                        lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""))
+    monkeypatch.setattr(mac, "OPEN_WAIT", 0.0)
+    monkeypatch.setattr(mac.time, "sleep", lambda s: None)
+    with pytest.raises(RuntimeError, match="not among the open documents"):
+        mac.open_document(path, read_only=True, visible=True)
+    word.docs[path] = FakeDoc(path)  # the dialog answered
+    assert mac.open_document(path, read_only=True, visible=True)["already_open"]
+    word._doc = word.docs[path]
+    with pytest.raises(ValueError, match="opened with read_only"):
+        mac.save_document()

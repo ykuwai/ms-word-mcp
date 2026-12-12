@@ -291,6 +291,15 @@ def test_a_mac_search_after_a_table_counts_its_cell_marks_off():
     assert doc.reads == []                # placed without reading back
 
 
+def test_a_mac_search_across_a_cell_s_end_ends_where_the_match_does():
+    """A match holding a cell's end (from a selection read back) is one place
+    shorter in Word than in its text (Codex's review of #65)."""
+    cell = "\r\x07"
+    chars = ["a", cell, "b", "c", cell, "\r"]
+    doc = _MacWordText(chars)
+    assert mac._matches(doc, "a\r\x07b", True, False) == [(0, 3)]
+
+
 def test_a_mac_search_reads_back_both_ways_when_the_text_is_longer_than_word():
     # A Word character shown as two that is not a cell mark: not expected, so
     # each match is read back, and found before the place the text gives.

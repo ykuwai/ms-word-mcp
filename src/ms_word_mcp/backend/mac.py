@@ -72,6 +72,21 @@ def _ae_number(exc: BaseException) -> int | None:
     return number if isinstance(number, int) else None
 
 
+def _pid_path(pid: int) -> str | None:
+    """The executable a process runs, as the kernel gives it; None when it
+    cannot be asked."""
+    import ctypes
+    import ctypes.util
+
+    try:
+        lib = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib")
+        buf = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+        size = lib.proc_pidpath(ctypes.c_int(pid), buf, ctypes.c_uint32(len(buf)))
+    except (OSError, AttributeError):
+        return None
+    return buf.value.decode("utf-8", "replace") if size > 0 else ""
+
+
 class MacWord(Worker):
     """The worker, connected to Word for Mac over Apple Events."""
 
@@ -122,11 +137,16 @@ class MacWord(Worker):
         for pid in self._pids:
             try:
                 os.kill(pid, 0)
-                return True
             except PermissionError:
-                return True
+                pass
             except OSError:
                 continue
+            # A process of that number may be another program now, which the
+            # kernel names by its executable (proc_pidpath, no process
+            # started): Word quit, and its number given to something else.
+            path = _pid_path(pid)
+            if path is None or path.endswith("/Microsoft Word"):
+                return True
         return False
 
     def connect(self, allow_launch: bool = False):
