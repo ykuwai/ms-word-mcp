@@ -1245,8 +1245,11 @@ def _open_as_finder_does(word, path, before):
     """
     from ..backend.mac import BUNDLE_ID
 
-    done = subprocess.run(["open", "-b", BUNDLE_ID, path], capture_output=True, text=True,
-                          timeout=30)
+    # -g: Word opens it behind the app the user is in, as an Apple Event open
+    # did; without it Word comes to the front (measured 2026-12-12: no
+    # dialog either way, and with -g the front app stays the same).
+    done = subprocess.run(["open", "-g", "-b", BUNDLE_ID, path], capture_output=True,
+                          text=True, timeout=30)
     if done.returncode != 0:
         raise RuntimeError(f"macOS could not hand '{path}' to Word: "
                            f"{(done.stderr or done.stdout).strip() or done.returncode}")
@@ -1290,9 +1293,9 @@ def open_document(path, read_only, visible):
     finally:
         app.automation_security.set(was)
     if read_only:
-        from ..backend.documents import full_name_key
-
         word.kept_read_only.add(full_name_key(opened.full_name))
+    else:  # closed in Word since an open with read_only: this one may save
+        word.kept_read_only.discard(full_name_key(opened.full_name))
     word.target_full_name = opened.full_name
     doc = app.documents[opened.index]
     return {"success": True, **_summary(doc), "paragraphs": _count(doc),

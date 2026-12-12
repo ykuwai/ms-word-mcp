@@ -127,7 +127,7 @@ def _file(tmp_path, name="report.docx"):
 def test_a_file_is_handed_to_word_as_finder_does(word, tmp_path):
     path = _file(tmp_path)
     result = mac.open_document(path, read_only=False, visible=True)
-    assert word.handed == [["open", "-b", "com.microsoft.Word", path]]
+    assert word.handed == [["open", "-g", "-b", "com.microsoft.Word", path]]
     assert result["success"] and result["full_name"] == path and not result["read_only"]
     assert word.target_full_name == path
     assert word.app.automation_security.value == "low"  # macros setting came back
@@ -214,3 +214,14 @@ def test_save_as_onto_a_read_only_file_is_refused_and_a_copy_saves(word, tmp_pat
     assert doc.saves == [copy]
     # The document is the copy now, which read_only did not ask about.
     assert word.kept_read_only == set()
+
+
+def test_a_file_closed_in_word_and_opened_again_to_write_saves(word, tmp_path):
+    """Closed by the user in Word after an open with read_only, which the server
+    does not see: opened again without read_only, it saves."""
+    path = _file(tmp_path)
+    mac.open_document(path, read_only=True, visible=True)
+    del word.docs[path]  # the user closed it in Word
+    mac.open_document(path, read_only=False, visible=True)
+    doc = word._doc = word.docs[path]
+    assert mac.save_document()["success"] and doc.saves == [path]
