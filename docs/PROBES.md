@@ -667,3 +667,17 @@ document, as an agent drew a diagram:
 | `word_get_style`, the 122 paragraph and character styles | The same answers; 0.43 s a style instead of 0.87 s |
 | `word_set_style` on Normal (font) | 1.13 s and 104 events before; 0.7 s and 44 after |
 | `count` of `Word styles` | -1708; `name local of every Word style` answers the names |
+
+## Searching text after a table (Word for Mac 16.114, 2026-12-11)
+
+A 200-paragraph document with a 6 x 2 table after paragraph 3 and an equation
+after paragraph 160, searched by `word_format_text` with `match`:
+
+| What | Measured |
+|---|---|
+| A cell's end in `content` | Two characters, `\r\x07`; one position in Word. A match after 4, 7, 10 and 18 cell marks sat that many places further on in the text than in Word; counting them off put each on its text |
+| The equation (`E = mc^2`) | 12 UTF-16 units of text, 12 positions in Word: no shift |
+| One paragraph after the table, before | "does not occur" in 3.6 s: the whole document searched, each match read back only further on |
+| The same, after | Found in 0.42 s: the paragraph's own text searched, no reading back |
+| `+10%` in the cells, before and after | Not found; 5 of 5 |
+| `steady growth` in paragraphs 1 to 30, before and after | 3 of 17; 17 of 17 |
