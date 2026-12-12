@@ -1223,6 +1223,30 @@ SAVE_K = {".docx": "format_document", ".docm": "format_documentME",
 #: How long word_open_document waits for a file it handed to Word to be open.
 OPEN_WAIT = 60.0
 
+#: Folders Word for Mac reaches without asking for access: its own container
+#: and Office's shared one.
+WORD_REACHES = (os.path.expanduser("~/Library/Containers/com.microsoft.Word"),
+                os.path.expanduser("~/Library/Group Containers/UBF8T346G9.Office"))
+TEMPLATE_EXTENSIONS = (".dot", ".dotx", ".dotm")
+
+
+def _word_opens_without_asking(path) -> bool:
+    """Whether word_open_document opens `path` over Apple Events, as it did before
+    files were handed to Word the way Finder does.
+
+    - A file in Word's own folders: Word reaches it without a prompt that way,
+      and handed over by Launch Services it asked for access to it (measured
+      2026-12-12 on Word 16.114: `open` waited 30 s and more on Word's file
+      access panel for a .docx in Word's Documents folder).
+    - A template: Launch Services makes a new document from it, as a
+      double-click in Finder does, and never opens the template itself.
+    """
+    if os.path.splitext(path)[1].lower() in TEMPLATE_EXTENSIONS:
+        return True
+    real = os.path.realpath(path)
+    return any(real == root or real.startswith(root + os.sep)
+               for root in map(os.path.realpath, WORD_REACHES))
+
 
 def _forget_read_only(full_name) -> None:
     from ..backend.documents import full_name_key
@@ -1288,13 +1312,22 @@ def open_document(path, read_only, visible):
     # starts at low on the Mac too). See documents.macros_off.
     was = app.automation_security.get()
     app.automation_security.set(_k().msoAutomationSecurityForceDisable)
+    finder = not _word_opens_without_asking(path)
     try:
-        opened = _open_as_finder_does(word, path, before)
+        if finder:
+            opened = _open_as_finder_does(word, path, before)
+        else:
+            app.open(file_name=path, read_only=read_only, add_to_recent_files=False)
+            new = [d for d in word.open_documents() if d.full_name not in before]
+            if len(new) != 1:
+                raise RuntimeError(f"Word answered without error, but '{path}' is not among "
+                                   "the open documents.")
+            opened = new[0]
     finally:
         app.automation_security.set(was)
-    if read_only:
+    if read_only and finder:
         word.kept_read_only.add(full_name_key(opened.full_name))
-    else:  # closed in Word since an open with read_only: this one may save
+    else:  # Word keeps it read-only itself, or it was closed in Word since: it may save
         word.kept_read_only.discard(full_name_key(opened.full_name))
     word.target_full_name = opened.full_name
     doc = app.documents[opened.index]
@@ -1382,7 +1415,8 @@ def save_document_as(path, overwrite, from_page=None, to_page=None, markup=False
     own = _full(doc)
     from ..backend.documents import full_name_key
 
-    if ext != ".pdf" and full_name_key(path) == full_name_key(own):
+    if ext != ".pdf" and full_name_key(os.path.realpath(path)) == full_name_key(
+            os.path.realpath(own)):
         _refuse_saving_over(doc, "saving it as itself")
     try:
         if ext == ".pdf":

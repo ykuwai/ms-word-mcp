@@ -214,7 +214,9 @@ class FontSpec(Input):
     underline: Literal[tuple(UNDERLINES)] | None = None  # type: ignore[valid-type]
     underline_color: Trimmed | None = Field(None, pattern=r"^#?[0-9A-Fa-f]{6}$", description=(
         "#RRGGBB. On the Mac this needs ms-word-mcp's VBA bridge."))
-    color: Trimmed | None = Field(None, pattern=r"^#?[0-9A-Fa-f]{6}$", description="#RRGGBB.")
+    color: Trimmed | None = Field(None, pattern=r"^#?[0-9A-Fa-f]{6}$", description=(
+        "#RRGGBB. Read back, a theme colour, automatic or one that differs across "
+        "the text is null: it has no RGB of its own."))
     strikethrough: bool | None = None
     double_strikethrough: bool | None = None
     superscript: bool | None = None
@@ -374,9 +376,14 @@ def bgr(hex_color: str) -> int:
     return int(v[0:2], 16) | (int(v[2:4], 16) << 8) | (int(v[4:6], 16) << 16)
 
 
-def hex_of(value) -> str | None:
-    """#RRGGBB for a WdColor, or None for automatic (-16777216) and mixed."""
-    if not isinstance(value, int) or value < 0 or value > 0xFFFFFF or value == WD_UNDEFINED:
+def hex_of(value, can_be_mixed: bool = True) -> str | None:
+    """#RRGGBB for a WdColor, or None for automatic (-16777216) and mixed.
+
+    Mixed is wdUndefined (9999999), which is also #7F9698 as a colour: a
+    shape's fill or line is one colour, so it passes can_be_mixed=False and
+    keeps a #7F9698 of its own."""
+    if (not isinstance(value, int) or value < 0 or value > 0xFFFFFF
+            or (can_be_mixed and value == WD_UNDEFINED)):
         return None
     return f"#{value & 0xFF:02X}{(value >> 8) & 0xFF:02X}{(value >> 16) & 0xFF:02X}"
 

@@ -1162,7 +1162,7 @@ def _mac_insert_table(rows, after, before, header_rows, style, borders, column_w
         raise RuntimeError("Word answered without error, but the table is not where it "
                            "was put.")
     _mac_drop_paragraph_after(doc, tb)
-    filled = _mac_fill_by_bridge(doc, tb, n_cols, rows, column_alignments)
+    filled = _mac_fill_by_bridge(doc, tb, n_cols, rows, None)
     if not filled:
         for r, row in enumerate(rows, start=1):
             for c, value in enumerate(row, start=1):
@@ -1177,8 +1177,12 @@ def _mac_insert_table(rows, after, before, header_rows, style, borders, column_w
     if header_rows and style is None:
         for r in range(1, header_rows + 1):
             tb.rows[r].text_object.bold.set(True)
+    # After the look, as before: a table style's paragraph format would
+    # otherwise go over the columns' alignments.
+    aligned = (filled and any(column_alignments or [])
+               and _mac_fill_by_bridge(doc, tb, n_cols, None, column_alignments, n_rows))
     for c, how in enumerate(column_alignments or [], start=1):
-        if how and not filled:
+        if how and not aligned:
             for r in range(1, n_rows + 1):
                 _mac_cell(tb, r, c).text_object.paragraph_format.alignment.set(
                     getattr(k, m.ALIGN_K[how]))
@@ -1190,9 +1194,10 @@ def _mac_insert_table(rows, after, before, header_rows, style, borders, column_w
     return result
 
 
-def _mac_fill_by_bridge(doc, tb, n_cols, rows, column_alignments) -> bool:
-    """Write a new table's cells, and its columns' alignments, in one VBA
-    bridge request with the screen not redrawn; whether it did.
+def _mac_fill_by_bridge(doc, tb, n_cols, rows, column_alignments, n_rows=None) -> bool:
+    """Write a new table's cells (`rows`), or its columns' alignments once its
+    look is applied, in one VBA bridge request with the screen not redrawn;
+    whether it did.
 
     Measured on Word 16.114 (2026-12-11): each cell written cost 11 to 13 ms,
     as Apple Events or through the bridge, and a cell found by Apple Events 5
@@ -1216,14 +1221,14 @@ def _mac_fill_by_bridge(doc, tb, n_cols, rows, column_alignments) -> bool:
 
     ops = [("let", "Application", "ScreenUpdating", False)]
     ops += [("let", cell(r, c), "Text", _text(value))
-            for r, row in enumerate(rows, start=1)
+            for r, row in enumerate(rows or [], start=1)
             for c, value in enumerate(row, start=1) if value]
     ops += [("let", cell(r, c, "ParagraphFormat"), "Alignment", ALIGNMENTS[how])
             for c, how in enumerate(column_alignments or [], start=1) if how
-            for r in range(1, len(rows) + 1)]
+            for r in range(1, (n_rows or len(rows or [])) + 1)]
     try:
         _vba.batch(m._full(doc), ops)
-    except (_vba.Unavailable, _vba.BridgeError) as exc:
+    except Exception as exc:  # noqa: BLE001 - written one by one instead, which says what is wrong
         # Each cell is written whole, so writing them all again one by one
         # gives the same table.
         log.warning("Filling the table through the VBA bridge failed (%s); "

@@ -822,7 +822,8 @@ def _describe(doc, s, number: int) -> dict:
     if kind == "group":
         out["members"] = _members(s)
     if kind not in ("picture", "linked_picture", "group", "canvas", "smart_art", "chart"):
-        out["line_color"] = "none" if not s.Line.Visible else P.hex_of(s.Line.ForeColor.RGB)
+        out["line_color"] = ("none" if not s.Line.Visible
+                             else P.hex_of(s.Line.ForeColor.RGB, can_be_mixed=False))
         out["line_weight"] = round(s.Line.Weight, 2)
         out["line_dash"] = _name_for(DASHES, s.Line.DashStyle)
     if kind == "picture":
@@ -834,7 +835,8 @@ def _describe(doc, s, number: int) -> dict:
         out["begin_arrow"] = _name_for(ARROWS, s.Line.BeginArrowheadStyle)
         out["end_arrow"] = _name_for(ARROWS, s.Line.EndArrowheadStyle)
     elif kind not in NO_TEXT:
-        out["fill"] = "none" if not s.Fill.Visible else P.hex_of(s.Fill.ForeColor.RGB)
+        out["fill"] = ("none" if not s.Fill.Visible
+                       else P.hex_of(s.Fill.ForeColor.RGB, can_be_mixed=False))
         if s.Fill.Visible and s.Fill.Transparency:
             out["fill_transparency"] = round(s.Fill.Transparency, 2)
         out["text"] = clean_text(s.TextFrame.TextRange.Text).replace("\r", "\n")

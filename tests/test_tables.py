@@ -73,3 +73,5 @@ def test_a_color_differing_across_a_range_has_no_rgb():
     assert P.hex_of(P.WD_COLOR_AUTOMATIC) is None
     assert P.hex_of(-738148353) is None              # a theme colour (0xD400BFFF)
     assert P.hex_of(0x00D06F1F) == "#1F6FD0"
+    # A shape's fill or line is one colour: 9999999 is #7F9698 there.
+    assert P.hex_of(P.WD_UNDEFINED, can_be_mixed=False) == "#7F9698"

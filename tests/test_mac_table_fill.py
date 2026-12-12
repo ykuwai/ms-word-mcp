@@ -67,6 +67,23 @@ def test_column_alignments_go_in_the_same_request(monkeypatch):
                        ("Item(n3)/Range/ParagraphFormat", 1), ("Item(n6)/Range/ParagraphFormat", 1)]
 
 
+def test_column_alignments_alone_after_the_look(monkeypatch):
+    """Written after the table's style and borders, as one by one: a table
+    style's paragraph format would otherwise go over them."""
+    sent = _bridge(monkeypatch)
+    assert tables._mac_fill_by_bridge(None, _table(), 2, None, ["right", None], 3) is True
+    ops = sent[0][1]
+    assert not [op for op in ops if op[2] == "Text"]
+    assert [op[1].split("/Cells/")[1] for op in ops if op[2] == "Alignment"] == [
+        "Item(n1)/Range/ParagraphFormat", "Item(n3)/Range/ParagraphFormat",
+        "Item(n5)/Range/ParagraphFormat"]
+
+
+def test_any_failure_of_the_bridge_leaves_the_cells_one_by_one(monkeypatch):
+    _bridge(monkeypatch, fail=OSError("the answer file went away"))
+    assert tables._mac_fill_by_bridge(None, _table(), 1, [["a"]], None) is False
+
+
 def test_without_the_bridge_nothing_is_sent(monkeypatch):
     sent = _bridge(monkeypatch, why="the bridge setting is off")
     assert tables._mac_fill_by_bridge(None, _table(), 1, [["a"]], None) is False

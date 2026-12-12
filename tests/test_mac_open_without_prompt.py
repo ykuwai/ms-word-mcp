@@ -225,3 +225,36 @@ def test_a_file_closed_in_word_and_opened_again_to_write_saves(word, tmp_path):
     mac.open_document(path, read_only=False, visible=True)
     doc = word._doc = word.docs[path]
     assert mac.save_document()["success"] and doc.saves == [path]
+
+
+@pytest.mark.parametrize("where", ["container", "template"])
+def test_word_s_own_files_and_templates_open_over_apple_events(word, tmp_path, monkeypatch,
+                                                               where):
+    """A file in Word's own folder prompted for access when handed over by Launch
+    Services, and a template handed over makes a new document from it."""
+    if where == "container":
+        monkeypatch.setattr(mac, "WORD_REACHES", (str(tmp_path),))
+        path = _file(tmp_path)
+    else:
+        path = _file(tmp_path, "letter.dotx")
+    opened = []
+
+    def ae_open(**kw):
+        opened.append(kw)
+        word.docs[kw["file_name"]] = FakeDoc(kw["file_name"])
+
+    monkeypatch.setattr(word.app, "open", ae_open)
+    result = mac.open_document(path, read_only=True, visible=True)
+    assert word.handed == [] and opened == [
+        {"file_name": path, "read_only": True, "add_to_recent_files": False}]
+    assert result["full_name"] == path and word.kept_read_only == set()
+
+
+def test_save_as_onto_a_read_only_file_by_another_path_to_it_is_refused(word, tmp_path):
+    path = _file(tmp_path)
+    mac.open_document(path, read_only=True, visible=True)
+    word._doc = word.docs[path]
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path)
+    with pytest.raises(ValueError, match="opened with read_only"):
+        mac.save_document_as(str(link / "report.docx"), overwrite=True)
