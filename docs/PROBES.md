@@ -703,3 +703,12 @@ after paragraph 160, searched by `word_format_text` with `match`:
 | `os.kill(pid, 0)` on Word's process | Microseconds; ProcessLookupError once Word has quit |
 | Word quit by hand between two calls | The next call answers "Word is not running" and does not start it, as before |
 | Word started again by hand | A new process: the server connects to it |
+
+## Reading formatting back in one event (Word for Mac 16.114, 2026-12-11)
+
+| What | Measured |
+|---|---|
+| `properties` of a range's `font object`: 150 ranges (whole paragraphs, parts, single characters, mixed bold, colour, size and fonts) | 3,600 values, each the same as asked one by one (mixed ones `missing value` both ways); 1.6 s against 29.7 s |
+| `properties` of a paragraph's `paragraph format`: 60 paragraphs of six styles with alignment, indents, spacing, line spacing and direction set | 1,740 values, each the same; 0.8 s against 14.4 s |
+| `word_set_paragraph_format`, 1, 20 and 50 paragraphs | 0.49, 6.54, 15.63 s before; 0.27, 1.84, 3.98 s after; the same answers |
+| `word_format_text`, 1 and 20 matches, 3 whole paragraphs | 0.39, 5.41, 0.57 s before; 0.21, 1.15, 0.27 s after; the same answers |
