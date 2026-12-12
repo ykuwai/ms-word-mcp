@@ -693,3 +693,13 @@ after paragraph 160, searched by `word_format_text` with `match`:
 | `ScreenUpdating` off for Apple Event writes (set in a request before them) | No gain (it is on again by then) |
 | `Cell(r, c)` through the bridge | Not passed: two arguments through CallByName. `Range.Cells.Item((r - 1) * columns + c)` reaches the same cell in a new table |
 | `word_insert_table`, before and after | 6 x 4: 1.28 s, 0.99 s. 20 x 5: 2.66 s, 1.06 s. 6 x 4 with column alignments: 1.72 s, 0.98 s |
+
+## Checking that Word runs (macOS, 2026-12-11)
+
+| What | Measured |
+|---|---|
+| `pgrep -x "Microsoft Word"` from Python | About 19 ms a call |
+| Calls in one `word_set_style` | 20 (one before each Apple Event batch and bridge request): 0.38 s of 0.63 s |
+| `os.kill(pid, 0)` on Word's process | Microseconds; ProcessLookupError once Word has quit |
+| Word quit by hand between two calls | The next call answers "Word is not running" and does not start it, as before |
+| Word started again by hand | A new process: the server connects to it |
