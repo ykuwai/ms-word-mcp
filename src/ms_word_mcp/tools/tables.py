@@ -16,6 +16,7 @@ any other by the name word_list_styles gives.
 
 from __future__ import annotations
 
+import logging
 import re
 from contextlib import contextmanager
 from typing import Literal
@@ -29,6 +30,8 @@ from ._common import (
 from . import _props as P
 from ._props import Border, bgr, hex_of
 from ._word import ALIGNMENTS, BUILTIN_STYLES, flag, index_of, paragraph, resolve_style
+
+log = logging.getLogger(__name__)
 
 CELL_END = "\r\x07"  # what ends each cell, and each row, in a table's text
 WD_WITHIN_TABLE = 12  # WdInformation
@@ -1159,10 +1162,12 @@ def _mac_insert_table(rows, after, before, header_rows, style, borders, column_w
         raise RuntimeError("Word answered without error, but the table is not where it "
                            "was put.")
     _mac_drop_paragraph_after(doc, tb)
-    for r, row in enumerate(rows, start=1):
-        for c, value in enumerate(row, start=1):
-            if value:
-                _mac_cell(tb, r, c).text_object.content.set(_text(value))
+    filled = _mac_fill_by_bridge(doc, tb, n_cols, rows, None)
+    if not filled:
+        for r, row in enumerate(rows, start=1):
+            for c, value in enumerate(row, start=1):
+                if value:
+                    _mac_cell(tb, r, c).text_object.content.set(_text(value))
     if borders is None and style is None:
         borders = True
     if autofit is None:
@@ -1172,8 +1177,12 @@ def _mac_insert_table(rows, after, before, header_rows, style, borders, column_w
     if header_rows and style is None:
         for r in range(1, header_rows + 1):
             tb.rows[r].text_object.bold.set(True)
+    # After the look, as before: a table style's paragraph format would
+    # otherwise go over the columns' alignments.
+    aligned = (filled and any(column_alignments or [])
+               and _mac_fill_by_bridge(doc, tb, n_cols, None, column_alignments, n_rows))
     for c, how in enumerate(column_alignments or [], start=1):
-        if how:
+        if how and not aligned:
             for r in range(1, n_rows + 1):
                 _mac_cell(tb, r, c).text_object.paragraph_format.alignment.set(
                     getattr(k, m.ALIGN_K[how]))
@@ -1183,6 +1192,49 @@ def _mac_insert_table(rows, after, before, header_rows, style, borders, column_w
     if warnings:
         result["warnings"] = warnings
     return result
+
+
+def _mac_fill_by_bridge(doc, tb, n_cols, rows, column_alignments, n_rows=None) -> bool:
+    """Write a new table's cells (`rows`), or its columns' alignments once its
+    look is applied, in one VBA bridge request with the screen not redrawn;
+    whether it did.
+
+    Measured on Word 16.114 (2026-12-11): each cell written cost 11 to 13 ms,
+    as Apple Events or through the bridge, and a cell found by Apple Events 5
+    ms more, so 1.6 s for a 20 x 5 table. With `ScreenUpdating` off, 3 ms a
+    cell. Word puts `ScreenUpdating` back on itself when the request ends,
+    even one that fails. A new table is a grid, so cell (r, c) is the
+    ((r - 1) * columns + c)th of its range's cells: `Cell(r, c)` takes two
+    arguments, which Word for Mac's VBA does not pass through CallByName.
+    """
+    from . import _vba
+    from . import mac as m
+
+    if _vba.usable():
+        return False
+    start = tb.text_object.start_of_content.get()
+    end = tb.text_object.end_of_content.get()
+    cells = _vba.path_of(("Range", start, end), "Tables", ("Item", 1), "Range", "Cells")
+
+    def cell(r, c, *more):
+        return f"{cells}/{_vba.path_of(('Item', (r - 1) * n_cols + c), 'Range', *more)}"
+
+    ops = [("let", "Application", "ScreenUpdating", False)]
+    ops += [("let", cell(r, c), "Text", _text(value))
+            for r, row in enumerate(rows or [], start=1)
+            for c, value in enumerate(row, start=1) if value]
+    ops += [("let", cell(r, c, "ParagraphFormat"), "Alignment", ALIGNMENTS[how])
+            for c, how in enumerate(column_alignments or [], start=1) if how
+            for r in range(1, (n_rows or len(rows or [])) + 1)]
+    try:
+        _vba.batch(m._full(doc), ops)
+    except Exception as exc:  # noqa: BLE001 - written one by one instead, which says what is wrong
+        # Each cell is written whole, so writing them all again one by one
+        # gives the same table.
+        log.warning("Filling the table through the VBA bridge failed (%s); "
+                    "writing its cells one by one.", exc)
+        return False
+    return True
 
 
 def _mac_drop_paragraph_after(doc, tb) -> None:

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import subprocess
 import uuid
 import time
 
@@ -205,12 +206,18 @@ def _info(doc, index: int, detail: bool = False, spans=None) -> dict:
         rule = _from_k(LINE_K, fmt.line_spacing_rule.get())
         spacing = fmt.line_spacing.get()
         out["alignment"] = _from_k(ALIGN_K, fmt.alignment.get())
+        # One event for the font (P.mac_properties) rather than one a property.
+        known = P.mac_properties(font)
+
+        def font_get(name):
+            return known[name] if name in known else getattr(font, name).get()
+
         flags = P.mac_read(font, [p for p in P.FONT_PROPS
-                                  if p.name in ("bold", "italic", "color")])
-        out["fonts"] = {"latin": _font_name(font.ascii_name.get()),
-                        "east_asian": _font_name(font.east_asian_name.get()),
-                        "complex_script": _font_name(font.complex_script_name.get()),
-                        "size": font.font_size.get(), **flags}
+                                  if p.name in ("bold", "italic", "color")], known)
+        out["fonts"] = {"latin": _font_name(font_get("ascii_name")),
+                        "east_asian": _font_name(font_get("east_asian_name")),
+                        "complex_script": _font_name(font_get("complex_script_name")),
+                        "size": font_get("font_size"), **flags}
         out["line_spacing_rule"] = rule
         lines = spacing_in_lines(LINE_CODES.get(rule), spacing)
         if lines is not None:
@@ -234,8 +241,32 @@ def _full(doc) -> str:
 
 
 def _summary(doc) -> dict:
-    return {"name": doc.name.get(), "full_name": _full(doc),
-            "saved": bool(doc.saved.get()), "read_only": bool(doc.read_only.get())}
+    full = _full(doc)
+    return {"name": doc.name.get(), "full_name": full,
+            "saved": bool(doc.saved.get()),
+            "read_only": bool(doc.read_only.get()) or _kept_read_only(full)}
+
+
+def _kept_read_only(full_name) -> bool:
+    """Whether word_open_document opened this file with read_only (see open_document)."""
+    from ..backend.documents import full_name_key
+
+    return bool(_read_only_keys(full_name) & backend.word.kept_read_only)
+
+
+def _read_only_keys(full_name) -> set:
+    """A file's keys in kept_read_only: as Word names it, and its real path."""
+    from ..backend.documents import full_name_key
+
+    return {full_name_key(full_name), full_name_key(os.path.realpath(full_name))}
+
+
+def _refuse_saving_over(doc, what: str) -> None:
+    if _kept_read_only(_full(doc)):
+        raise ValueError(
+            f"'{doc.name.get()}' was opened with read_only, so {what} would write over the "
+            "file. Nothing was saved. Save a copy with word_save_document_as and another "
+            "path, or open the file again without read_only to change it.")
 
 
 @mac_impl(documents._get_app_info_impl)
@@ -325,6 +356,7 @@ def save_document():
     if not doc.path.get():
         raise ValueError("This document has never been saved, so it has no file to save "
                          "to. Use word_save_document_as with a full path.")
+    _refuse_saving_over(doc, "saving it")
     doc.save()
     return {"success": True, **_summary(doc)}
 
@@ -337,7 +369,10 @@ def close_document(save):
     if save is None and not doc.saved.get():
         raise ValueError(f"'{name}' has unsaved changes. Pass save=true to save them or "
                          "save=false to discard them.")
+    if save:
+        _refuse_saving_over(doc, "closing it with save=true")
     doc.close(saving=_k().yes if save else _k().no)
+    _forget_read_only(full_name)
     if word.target_full_name == full_name:
         word.target_full_name = None
     return {"success": True, "closed": full_name}
@@ -480,6 +515,71 @@ def _scroll(doc, start: int, end: int) -> None:
         pass
 
 
+def _new_spans(doc, texts: list[str], first: int) -> list[tuple[int, int]] | None:
+    """Where the paragraphs just inserted are, from their text: Word is asked
+    for the first one's start and the last one's end only, and None answers
+    when the last does not end where the text says (Word changed it)."""
+    start = _bounds(doc, first)[0]
+    spans = []
+    for text in texts:
+        end = start + _u16(text, len(text)) + 1  # the paragraph mark
+        spans.append((start, end))
+        start = end
+    if _bounds(doc, first + len(texts) - 1)[1] != spans[-1][1]:
+        return None
+    return spans
+
+
+def _styles_by_bridge(doc, runs, values, spans) -> bool:
+    """Every run's style and font reset in one request to the VBA bridge; False
+    when it cannot be used, and nothing is known to be done."""
+    from . import _vba
+    from ..backend.bridge import BridgeError, Unavailable
+
+    ops = []
+    for style, a, b in runs:
+        where = f"Range(n{spans[a][0]};n{spans[b][1]})"
+        ops += [("let", where, "Style", values[style]), ("call", where + "/Font", "Reset")]
+    try:
+        _vba.batch(_full(doc), ops)
+    except (Unavailable, BridgeError):
+        return False  # set again over Apple Events, which says what is wrong
+    return True
+
+
+def _style_paragraphs(doc, paragraphs, texts, first) -> None:
+    """A style on each run of paragraphs given one, and their font reset to it.
+
+    Asking Word where each run starts and ends, finding its style and setting
+    it was 9 Apple Events a run: 4.9 s for 93 paragraphs in 55 runs (Word
+    16.114, 2026-12-11). The places now come from the text just inserted,
+    each style is found once, and the runs are styled in one request to the
+    VBA bridge (0.03 s), or with 3 events a run without it. Word for Mac's
+    scripting refuses `paragraphs 3 thru 5` (-1728), so a run is one range.
+    """
+    runs = text_tools.style_runs(paragraphs)
+    if not runs:
+        return
+    found: dict = {}
+    for style, _, _ in runs:
+        if style not in found:
+            found[style] = _style_value(doc, style)  # says so when there is no such style
+    spans = _new_spans(doc, texts, first)
+    if spans is not None:
+        by_name = {style: BUILTIN_STYLES.get(" ".join(style.lower().split()), style)
+                   for style in found}
+        if _styles_by_bridge(doc, runs, by_name, spans):
+            return
+    for style, a, b in runs:
+        if spans is not None:
+            start, end = spans[a][0], spans[b][1]
+        else:
+            start, end = _bounds(doc, first + a)[0], _bounds(doc, first + b)[1]
+        rng = doc.create_range(start=start, end_=end)
+        rng.style.set(found[style])
+        rng.font_object.reset()
+
+
 @mac_impl(text_tools._insert_paragraphs_impl)
 def insert_paragraphs(paragraphs, after, before):
     doc = backend.word.document()
@@ -555,11 +655,7 @@ def insert_paragraphs(paragraphs, after, before):
     # A style goes on each run of paragraphs that share it, and the text is
     # read back in one call: a call or more a paragraph took 57 s for 1,000
     # paragraphs (docs/PROBES.md, Reading).
-    for style, a, b in text_tools.style_runs(paragraphs):
-        rng = doc.create_range(start=_bounds(doc, first + a)[0],
-                               end_=_bounds(doc, first + b)[1])
-        rng.style.set(_style_value(doc, style))
-        rng.font_object.reset()
+    _style_paragraphs(doc, paragraphs, texts, first)
     last = first + len(texts) - 1
     span = doc.create_range(start=_bounds(doc, first)[0], end_=_bounds(doc, last)[1])
     got = (span.content.get() or "").split("\r")
@@ -650,8 +746,8 @@ def delete_paragraphs(start, end):
     return out
 
 
-def _matches(doc, find, match_case, whole_word):
-    return _matches_until(doc, find, match_case, whole_word, None)[0]
+def _matches(doc, find, match_case, whole_word, within=None):
+    return _matches_until(doc, find, match_case, whole_word, None, within)[0]
 
 
 def _live(doc, found, deadline):
@@ -671,8 +767,14 @@ def _live(doc, found, deadline):
     return live, True
 
 
-def _matches_until(doc, find, match_case, whole_word, deadline):
+def _matches_until(doc, find, match_case, whole_word, deadline, within=None):
     """(start, end) of each match in Word positions, and whether all were checked.
+
+    `within` (start, end) searches that range only: its text, and its own
+    hidden characters. Searched in the whole document and filtered after,
+    the matches elsewhere were each read back when the document had a table
+    anywhere: word_format_text with a match in one paragraph of a 200-paragraph
+    document took 3.1 s (measured 2026-12-11).
 
     Found in the document's text in Python, then checked with Word: an
     equation holds characters the text does not show, so after one the
@@ -680,32 +782,52 @@ def _matches_until(doc, find, match_case, whole_word, deadline):
     text, 49 in Word, with one equation; a replacement went into a heading).
     Each match is read back at its place and looked for a little further on
     when it is not there; one that cannot be found is left out.
+
+    A cell's end is two characters in the text ("\\r\\x07") and one in Word
+    (measured 2026-12-11: each match after a table sat one place further on
+    per cell mark before it; counting them off puts every one on its text).
+    They used to be left to the reading back, which only looks further on, so
+    after a table nothing was found: word_format_text answered that the text
+    "does not occur" in a paragraph that held it.
     """
     import re
 
-    content = doc.text_object.content.get() or ""
+    if within is None:
+        base = 0
+        content = doc.text_object.content.get() or ""
+        size = doc.text_object.end_of_content.get()
+    else:
+        base, size = within[0], within[1] - within[0]
+        content = doc.create_range(start=within[0], end_=within[1]).content.get() or ""
     # Word's characters the text does not show, in all: no match is further
-    # off than this.
-    hidden = max(0, doc.text_object.end_of_content.get() - _u16(content, len(content)))
+    # off than this. Text longer than Word for any other reason than cell
+    # marks (`extra`) is not expected, and is read back both ways if it comes.
+    in_word = _u16(content, len(content)) - content.count("\x07")
+    hidden = max(0, size - in_word)
+    extra = max(0, in_word - size)
     pattern = re.escape(find)
     if whole_word:
         pattern = rf"(?<!\w){pattern}(?!\w)"
     flags = 0 if match_case else re.IGNORECASE
-    # With nothing hidden and no cell marks (two characters in the text, one
-    # in Word) the text's positions are Word's: reading each back costs 33 ms
-    # on a 1,000-paragraph document (measured) and could only agree.
-    exact = hidden == 0 and "\x07" not in content
+    # With nothing hidden, the text's positions less its cell marks are
+    # Word's: reading each back costs 33 ms on a 1,000-paragraph document
+    # (measured) and could only agree.
+    exact = hidden == 0 and extra == 0
     found, drift = [], 0
     units, counted = 0, 0  # counted as it goes: from the top each time, it adds up
     for m in re.finditer(pattern, content, flags):
-        units += _u16(content[counted:m.start()], m.start() - counted)
+        between = content[counted:m.start()]
+        units += _u16(between, m.start() - counted) - between.count("\x07")
         counted = m.start()
-        start = units + drift
-        length = _u16(m.group(0), len(m.group(0)))
+        start = base + units + drift
+        # A cell's end in the match ("\r\x07", from a selection read back) is one
+        # character in Word, as before it.
+        length = _u16(m.group(0), len(m.group(0))) - m.group(0).count("\x07")
         if exact:
             found.append((start, start + length))
         else:
-            for shift in range(0, hidden - drift + 1):
+            shifts = sorted(range(-extra, hidden - drift + 1), key=abs)
+            for shift in shifts:
                 at = start + shift
                 try:
                     text = doc.create_range(start=at, end_=at + length).content.get() or ""
@@ -955,7 +1077,7 @@ def format_text(start, end, match, font, horizontal_in_vertical=None):
     if match is None:
         spans = [(span_start, span_end)]
     else:
-        spans = [(s, e) for s, e in _matches(doc, match, True, False)
+        spans = [(s, e) for s, e in _matches(doc, match, True, False, (span_start, span_end))
                  if s >= span_start and e <= span_end]
         if not spans:
             raise ValueError(f"'{match}' does not occur in paragraphs {start} to {end}. "
@@ -975,7 +1097,10 @@ def format_text(start, end, match, font, horizontal_in_vertical=None):
                          formatting.HORIZONTAL_IN_VERTICAL_MAC.items() if v == have), have)
             across, said = formatting.across_answer(horizontal_in_vertical, code)
             warnings += said
-        got = P.mac_read(rng.font_object, P.FONT_PROPS)
+        # One event for the font's properties, not one each (P.mac_properties):
+        # measured on 150 ranges, mixed formatting too, they were the same.
+        font = rng.font_object
+        got = P.mac_read(font, P.FONT_PROPS, P.mac_properties(font))
         _bridged(doc, _range_path(s, e, "Font"), P.FONT_PROPS, spec, refused, got)
         warnings += P.mismatches(spec, got, refused, before)
         readback.append({"text": _clean(rng.content.get())[:80],
@@ -1020,7 +1145,11 @@ def set_paragraph_format(start, end, paragraph):
     out, warnings = [], []
     for i in range(start, min(end, start + 49) + 1):
         fmt = doc.paragraphs[i].paragraph_format
-        got = {**P.mac_read(fmt, P.PARAGRAPH_PROPS), **P.mac_read_line_spacing(fmt)}
+        # One event a paragraph, not about 30 (P.mac_properties): measured on
+        # 60 paragraphs of varied formatting, the values were the same.
+        known = P.mac_properties(fmt)
+        got = {**P.mac_read(fmt, P.PARAGRAPH_PROPS, known),
+               **P.mac_read_line_spacing(fmt, known)}
         here = _bounds(doc, i)
         _bridged_read(doc, _range_path(*here, "ParagraphFormat"), P.PARAGRAPH_PROPS, spec, got)
         if "tab_stops" in spec and not tab_warnings:
@@ -1100,6 +1229,78 @@ SAVE_K = {".docx": "format_document", ".docm": "format_documentME",
           ".htm": "format_HTML", ".html": "format_HTML"}
 
 
+#: How long word_open_document waits for a file it handed to Word to be open.
+OPEN_WAIT = 60.0
+
+#: Folders Word for Mac reaches without asking for access: its own container
+#: and Office's shared one.
+WORD_REACHES = (os.path.expanduser("~/Library/Containers/com.microsoft.Word"),
+                os.path.expanduser("~/Library/Group Containers/UBF8T346G9.Office"))
+TEMPLATE_EXTENSIONS = (".dot", ".dotx", ".dotm")
+
+
+def _word_opens_without_asking(path) -> bool:
+    """Whether word_open_document opens `path` over Apple Events, as it did before
+    files were handed to Word the way Finder does.
+
+    - A file in Word's own folders: Word reaches it without a prompt that way,
+      and handed over by Launch Services it asked for access to it (measured
+      2026-12-12 on Word 16.114: `open` waited 30 s and more on Word's file
+      access panel for a .docx in Word's Documents folder).
+    - A template: Launch Services makes a new document from it, as a
+      double-click in Finder does, and never opens the template itself.
+    """
+    if os.path.splitext(path)[1].lower() in TEMPLATE_EXTENSIONS:
+        return True
+    real = os.path.realpath(path)
+    return any(real == root or real.startswith(root + os.sep)
+               for root in map(os.path.realpath, WORD_REACHES))
+
+
+def _forget_read_only(full_name) -> None:
+    backend.word.kept_read_only.difference_update(_read_only_keys(full_name))
+
+
+def _open_as_finder_does(word, path, before):
+    """Open `path` in Word the way Finder does, and answer the document once
+    Word has it open.
+
+    Word for Mac is sandboxed: a file it is told to open over Apple Events
+    that it has not been let into before stops the call on a prompt asking
+    to grant access to it, for every new file (measured 2026-12-11: 10.7 s
+    while the prompt waited, and 60 s and a failed call when nobody saw it).
+    A file handed to Word through Launch Services, as Finder and `open` do,
+    comes with that access, and no prompt, in a folder Word had never seen.
+    Launch Services has no read-only switch, so open_document keeps a file
+    opened with read_only from being saved over itself.
+    """
+    from ..backend.mac import BUNDLE_ID
+
+    # -g: Word opens it behind the app the user is in, as an Apple Event open
+    # did; without it Word comes to the front (measured 2026-12-12: no
+    # dialog either way, and with -g the front app stays the same).
+    done = subprocess.run(["open", "-g", "-b", BUNDLE_ID, path], capture_output=True,
+                          text=True, timeout=30)
+    if done.returncode != 0:
+        raise RuntimeError(f"macOS could not hand '{path}' to Word: "
+                           f"{(done.stderr or done.stdout).strip() or done.returncode}")
+    from ..backend.documents import full_name_key
+
+    wanted = full_name_key(os.path.realpath(path))
+    deadline = time.monotonic() + OPEN_WAIT
+    while True:
+        new = [d for d in word.open_documents() if d.full_name not in before]
+        mine = [d for d in new if full_name_key(os.path.realpath(d.full_name)) == wanted]
+        if mine:
+            return mine[0]
+        if time.monotonic() > deadline:
+            raise RuntimeError(
+                f"'{path}' was handed to Word, but it is not among the open documents after "
+                f"{OPEN_WAIT:.0f} s. Word may be showing a dialog about the file (a repair, a "
+                "conversion, macros): answer it in Word and call word_open_document again.")
+        time.sleep(0.25)
+
+
 @mac_impl(documents._open_document_impl)
 def open_document(path, read_only, visible):
     from ..backend.documents import full_name_key
@@ -1110,6 +1311,8 @@ def open_document(path, read_only, visible):
     app = word.get_app(allow_launch=True)
     for d in word.open_documents():
         if full_name_key(d.full_name) == full_name_key(path):
+            if read_only:  # asked for again after an open that ran out of time
+                word.kept_read_only.update(_read_only_keys(d.full_name))
             word.target_full_name = d.full_name
             return {"success": True, **_summary(app.documents[d.index]),
                     "already_open": True}
@@ -1118,16 +1321,28 @@ def open_document(path, read_only, visible):
     # starts at low on the Mac too). See documents.macros_off.
     was = app.automation_security.get()
     app.automation_security.set(_k().msoAutomationSecurityForceDisable)
+    finder = not _word_opens_without_asking(path)
     try:
-        app.open(file_name=path, read_only=read_only, add_to_recent_files=False)
+        if finder:
+            if read_only:  # kept from now: the open may end after this call gives up
+                word.kept_read_only.update(_read_only_keys(path))
+            opened = _open_as_finder_does(word, path, before)
+        else:
+            app.open(file_name=path, read_only=read_only, add_to_recent_files=False)
+            new = [d for d in word.open_documents() if d.full_name not in before]
+            if len(new) != 1:
+                raise RuntimeError(f"Word answered without error, but '{path}' is not among "
+                                   "the open documents.")
+            opened = new[0]
     finally:
         app.automation_security.set(was)
-    opened = [d for d in word.open_documents() if d.full_name not in before]
-    if len(opened) != 1:
-        raise RuntimeError(f"Word answered without error, but '{path}' is not among the "
-                           "open documents.")
-    word.target_full_name = opened[0].full_name
-    doc = app.documents[opened[0].index]
+    if read_only and finder:
+        word.kept_read_only.update(_read_only_keys(opened.full_name))
+    else:  # Word keeps it read-only itself, or it was closed in Word since: it may save
+        _forget_read_only(opened.full_name)
+        _forget_read_only(path)
+    word.target_full_name = opened.full_name
+    doc = app.documents[opened.index]
     return {"success": True, **_summary(doc), "paragraphs": _count(doc),
             "note": "This document is now the target of calls without `document`."}
 
@@ -1210,6 +1425,11 @@ def save_document_as(path, overwrite, from_page=None, to_page=None, markup=False
     doc = word.document()
     ext = os.path.splitext(path)[1].lower()
     own = _full(doc)
+    from ..backend.documents import full_name_key
+
+    if ext != ".pdf" and full_name_key(os.path.realpath(path)) == full_name_key(
+            os.path.realpath(own)):
+        _refuse_saving_over(doc, "saving it as itself")
     try:
         if ext == ".pdf":
             pages = _mac_save_pdf(word.get_app(), doc, path, from_page, to_page, markup)
@@ -1237,6 +1457,8 @@ def save_document_as(path, overwrite, from_page=None, to_page=None, markup=False
         # By file name only when it cannot be another document of that name.
         chosen = exact or (named if len(named) == 1 else [])
         word.target_full_name = chosen[0].full_name if chosen else None
+        # The document is the new file now, which read_only did not ask about.
+        _forget_read_only(own)
         own = word.target_full_name or own
     return {"success": True, "path": path, "bytes": os.path.getsize(path), "document": own}
 
@@ -1381,36 +1603,46 @@ def _bridged_style(doc, out: dict, kind: str) -> None:
 
 
 def _describe_mac_style(s, doc=None) -> dict:
-    raw = _name(s.style_type.get())
+    # The style, its font and its paragraph format are each read in one event
+    # (P.mac_properties) rather than about 85 (measured 2026-12-11): 0.87 s of
+    # the 1.1 s word_set_style took on a style.
+    known = P.mac_properties(s)
+
+    def get(name):
+        return known[name] if name in known else getattr(s, name).get()
+
+    raw = _name(get("style_type"))
     kind = STYLE_TYPES.get(raw, raw)
-    out = {"name": s.name_local.get(), "type": kind, "builtin": bool(s.built_in.get()),
-           "in_use": bool(s.in_use.get())}
+    out = {"name": get("name_local"), "type": kind, "builtin": bool(get("built_in")),
+           "in_use": bool(get("in_use"))}
     try:
-        out["description"] = s.description.get()
+        out["description"] = get("description")
     except Exception:  # noqa: BLE001
         pass
     if kind == "paragraph":
         out["linked"] = raw == "style_type_linked"
         out["base_style"] = _mac_style_name(s.base_style)
         out["next_style"] = _mac_style_name(s.next_paragraph_style)
-        out["automatically_update"] = bool(s.automatically_update.get())
-        out["no_space_between_same_style"] = bool(s.no_space_between_same.get())
+        out["automatically_update"] = bool(get("automatically_update"))
+        out["no_space_between_same_style"] = bool(get("no_space_between_same"))
     elif kind == "character":
         out["base_style"] = _mac_style_name(s.base_style)
     if kind in ("paragraph", "character"):
         from .checks import _mac_code
 
         try:
-            out.update(formatting.style_language(_mac_code(s.language_ID.get()),
-                                                 _mac_code(s.language_ID_east_asian.get()),
-                                                 s.no_proofing.get() is True))
+            out.update(formatting.style_language(_mac_code(get("language_ID")),
+                                                 _mac_code(get("language_ID_east_asian")),
+                                                 get("no_proofing") is True))
         except Exception:  # noqa: BLE001 - described without it
             pass
-        out["font"] = P.mac_read(s.font_object, P.FONT_PROPS)
+        font = s.font_object
+        out["font"] = P.mac_read(font, P.FONT_PROPS, P.mac_properties(font))
     if kind == "paragraph":
         fmt = s.paragraph_format
-        out["paragraph"] = {**P.mac_read(fmt, P.PARAGRAPH_PROPS),
-                            **P.mac_read_line_spacing(fmt)}
+        fmt_known = P.mac_properties(fmt)
+        out["paragraph"] = {**P.mac_read(fmt, P.PARAGRAPH_PROPS, fmt_known),
+                            **P.mac_read_line_spacing(fmt, fmt_known)}
         from . import _vba
 
         why = _vba.usable() if doc is not None else "no document to reach it in"

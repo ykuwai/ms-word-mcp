@@ -359,6 +359,7 @@ while no other document is open.
 | Making a comment | `Comments.Add`, with `Replies.Add`, `Done`, `DeleteRecursively` | `make new Word comment` ended the Word process, both `at` a range and `at` the document with `scope` as a property. Given `comment text` as well, `at` the document, it makes the comment (16.114, 2026-11-20: 0.08 s, author read back); without it, Word ended again (-609) |
 | The page picture of a document with comments or tracked changes | `Page.EnhMetaFileBits` draws the page without comments, the changes as accepted, at its full size | The PDF keeps the page size, shrinks the page to about two thirds and draws the comments and changes in a grey pane beside it, whatever the view or print options say (16.114, 2026-11-20). A new document given the original's `formatted text` (0.16 s), its last section's page setup, columns, text direction and headers carried over, its changes accepted and comments deleted, draws the same as Windows: the same pixels as the page without markup, but for the changed line. Setting the lines or characters a page turns on the document grid, so `layout mode` is set after them. A reference to the original by place (`documents[1]`) points at the copy once it is made |
 | Opening a file Word did not make | Opens | Word asks for access in a dialog of its own, and the Apple event times out (-1712) until someone answers |
+| Opening a file without that dialog (16.114, 2026-12-11) | Not needed | A file handed to Word through Launch Services (`open -b com.microsoft.Word`, as Finder does) comes with access: in a folder Word had never seen, it opened in 0.6 s with no dialog, and was read, changed and saved over Apple Events and the bridge, where the `open` event waited 10.7 s on the dialog. It has no read-only switch, so the server refuses to save over a file opened with `read_only`. The file goes into Word's recent files |
 
 With 180 changes in a document of 200 paragraphs on the Mac, reading one paragraph
 took 0.69 s through the tools once only its own changes are asked for (it had to
@@ -626,3 +627,103 @@ windows here were 0, Word for Windows' 2.
 
 So a call works with deletions inline: `Worker.deletions_inline` switches a
 window in balloons to 2 for the call and back after it, on both platforms.
+
+## Styling inserted paragraphs (Word for Mac 16.114, 2026-12-11)
+
+`word_insert_paragraphs` with 93 paragraphs in 55 runs of one style (headings,
+body text and bullets, as agents write them) on a new document:
+
+| What | Time | Apple Events |
+|---|---|---|
+| Each run's start and end asked for, its style found and set, its font reset | 3.9 to 4.9 s | 461 to 492 |
+| The places from the text inserted, each style found once, the runs through the VBA bridge in one request | 0.53 s (1.05 s with the bridge loading) | 47 to 62 |
+| The same without the bridge, 3 events a run | 1.9 s | 204 to 225 |
+| `style of paragraphs 3 thru 5`, `start of content of text object of paragraphs 1 thru 10` | Refused (-1728) | |
+| `Range.Style` set through the bridge's `let` (CallByName), by a built-in number or a name | Set | |
+
+The places are the first paragraph's start plus each text's length in UTF-16
+units and its paragraph mark; Word is asked for the last paragraph's end, and
+when it disagrees (Word changed the text) each run's places are asked for.
+
+## Finding shapes (Word for Mac 16.114, 2026-12-11)
+
+Nine labelled shapes and eight arrows anchored at paragraph 116 of a 700-paragraph
+document, as an agent drew a diagram:
+
+| What | Before | After |
+|---|---|---|
+| `name of every shape` | Asked one shape at a time (12 shapes: 0.11 s) | One event (0.014 s), in the same order |
+| `start of content of anchor of every shape` | | `missing value` for each: asked one at a time still |
+| The headers' and footers' shapes, while a shape is made in the body | Read 4 times a shape (checking the name, before and after making it, its number) | Read once |
+| A shape with text | 1.6 to 2.2 s, 170 to 242 events, about 9 more with each shape there | 1.2 s, 123 to 135 |
+| An arrow | 2.0 to 2.5 s, 213 to 276 events | 1.0 s, 98 to 105 |
+
+## Reading a style back (Word for Mac 16.114, 2026-12-11)
+
+| What | Measured |
+|---|---|
+| `properties` of a style, its `font object` and its `paragraph format` | One event each, 8 to 70 ms, every property the server reads in it |
+| The same values asked one by one, for the 373 styles of a new document (93 paragraph, 29 character, 247 table, 4 list) | 9,599 values, each the same as in `properties`; 79.7 s against 7.1 s |
+| `word_get_style`, the 122 paragraph and character styles | The same answers; 0.43 s a style instead of 0.87 s |
+| `word_set_style` on Normal (font) | 1.13 s and 104 events before; 0.7 s and 44 after |
+| `count` of `Word styles` | -1708; `name local of every Word style` answers the names |
+
+## Searching text after a table (Word for Mac 16.114, 2026-12-11)
+
+A 200-paragraph document with a 6 x 2 table after paragraph 3 and an equation
+after paragraph 160, searched by `word_format_text` with `match`:
+
+| What | Measured |
+|---|---|
+| A cell's end in `content` | Two characters, `\r\x07`; one position in Word. A match after 4, 7, 10 and 18 cell marks sat that many places further on in the text than in Word; counting them off put each on its text |
+| The equation (`E = mc^2`) | 12 UTF-16 units of text, 12 positions in Word: no shift |
+| One paragraph after the table, before | "does not occur" in 3.6 s: the whole document searched, each match read back only further on |
+| The same, after | Found in 0.42 s: the paragraph's own text searched, no reading back |
+| `+10%` in the cells, before and after | Not found; 5 of 5 |
+| `steady growth` in paragraphs 1 to 30, before and after | 3 of 17; 17 of 17 |
+
+## Filling a new table (Word for Mac 16.114, 2026-12-11)
+
+| What | Measured |
+|---|---|
+| Writing a cell's text, by Apple Events or through the bridge | 11 to 13 ms a cell, wherever the cell is; finding it by Apple Events 5 ms more |
+| Reading a cell's text through the bridge | About 1.5 ms a cell |
+| 20 writes in one bridge request with `Application.ScreenUpdating` off first | 61 ms, against 268 ms with it on |
+| `ScreenUpdating` after the request that set it off | On again: Word restores it when the request ends, a failed one too |
+| `ScreenUpdating` off for Apple Event writes (set in a request before them) | No gain (it is on again by then) |
+| `Cell(r, c)` through the bridge | Not passed: two arguments through CallByName. `Range.Cells.Item((r - 1) * columns + c)` reaches the same cell in a new table |
+| `word_insert_table`, before and after | 6 x 4: 1.28 s, 0.99 s. 20 x 5: 2.66 s, 1.06 s. 6 x 4 with column alignments: 1.72 s, 0.98 s |
+
+## Checking that Word runs (macOS, 2026-12-11)
+
+| What | Measured |
+|---|---|
+| `pgrep -x "Microsoft Word"` from Python | About 19 ms a call |
+| Calls in one `word_set_style` | 20 (one before each Apple Event batch and bridge request): 0.38 s of 0.63 s |
+| `os.kill(pid, 0)` on Word's process | Microseconds; ProcessLookupError once Word has quit |
+| Word quit by hand between two calls | The next call answers "Word is not running" and does not start it, as before |
+| Word started again by hand | A new process: the server connects to it |
+
+## Reading formatting back in one event (Word for Mac 16.114, 2026-12-11)
+
+| What | Measured |
+|---|---|
+| `properties` of a range's `font object`: 150 ranges (whole paragraphs, parts, single characters, mixed bold, colour, size and fonts) | 3,600 values, each the same as asked one by one (mixed ones `missing value` both ways); 1.6 s against 29.7 s |
+| `properties` of a paragraph's `paragraph format`: 60 paragraphs of six styles with alignment, indents, spacing, line spacing and direction set | 1,740 values, each the same; 0.8 s against 14.4 s |
+| `word_set_paragraph_format`, 1, 20 and 50 paragraphs | 0.49, 6.54, 15.63 s before; 0.27, 1.84, 3.98 s after; the same answers |
+| `word_format_text`, 1 and 20 matches, 3 whole paragraphs | 0.39, 5.41, 0.57 s before; 0.21, 1.15, 0.27 s after; the same answers |
+
+## Reading a font's colour (Word 16.114 on the Mac, 2026-12-11)
+
+| Text | `color` | `color index` | `color theme index` | VBA's `Font.Color` |
+|---|---|---|---|---|
+| Automatic (Normal) | {0, 0, 0} | `no highlight` | `no theme color` | 0xFF000000 (wdColorAutomatic) |
+| Black set by hand | {0, 0, 0} | `black` | `no theme color` | 0x00000000 |
+| Heading 1 (Accent 1, darker) | {65535, 49087, 0}: #FFBF00 | `blue` | `first accent theme color` | 0xD400BFFF |
+| Hyperlink style | {65535, 65535, 0}: #FFFF00 | | `hyperlink theme color` | 0xDA00FFFF |
+| Red and automatic in one range | {32639, 38550, 39064}: #7F9698 | missing value | `no theme color` | 0x0098967F (wdUndefined) |
+| #1F6FD0 set by hand | {7967, 28527, 53456} | `blue` (the nearest) | `no theme color` | 0x00D06F1F |
+| #7F9698 set by hand | {0, 0, 0} | `no highlight` | `no theme color` | 0xFF000000: Word made it automatic |
+
+So a theme colour, automatic and a colour differing across the range have no RGB of
+their own; the server answers None for them, as `hex_of` does on Windows.

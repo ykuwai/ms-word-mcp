@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import subprocess
 
 from .documents import OpenDocument, pick_document
@@ -71,6 +72,21 @@ def _ae_number(exc: BaseException) -> int | None:
     return number if isinstance(number, int) else None
 
 
+def _pid_path(pid: int) -> str | None:
+    """The executable a process runs, as the kernel gives it; None when it
+    cannot be asked."""
+    import ctypes
+    import ctypes.util
+
+    try:
+        lib = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib")
+        buf = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+        size = lib.proc_pidpath(ctypes.c_int(pid), buf, ctypes.c_uint32(len(buf)))
+    except (OSError, AttributeError):
+        return None
+    return buf.value.decode("utf-8", "replace") if size > 0 else ""
+
+
 class MacWord(Worker):
     """The worker, connected to Word for Mac over Apple Events."""
 
@@ -81,6 +97,11 @@ class MacWord(Worker):
         from .bridge import Bridge
 
         self.vba = Bridge("mac")
+        # Files opened with read_only, by full_name_key: opened the way Finder
+        # opens them, which has no read-only switch, so the server keeps them
+        # from being saved over itself (tools.mac.open_document).
+        self.kept_read_only: set[str] = set()
+        self._pids: tuple[int, ...] = ()
 
     def thread_teardown(self) -> None:
         self.vba.remove()
@@ -90,10 +111,43 @@ class MacWord(Worker):
 
     def _word_running(self) -> bool:
         try:
-            return subprocess.run(["pgrep", "-x", "Microsoft Word"], capture_output=True,
-                                  timeout=5).returncode == 0
+            found = subprocess.run(["pgrep", "-x", "Microsoft Word"], capture_output=True,
+                                   text=True, timeout=5)
         except (OSError, subprocess.SubprocessError):
+            self._pids = ()
             return False
+        self._pids = tuple(int(p) for p in found.stdout.split() if p.isdigit())
+        return found.returncode == 0
+
+    def _still_running(self) -> bool:
+        """Whether the Word this server connected to is still running.
+
+        Asks the kernel whether its process is there (kill with signal 0
+        sends nothing), which takes microseconds; pgrep, a new process each
+        time, took about 19 ms, and a tool's bridge requests each asked it
+        again: 20 times, 0.38 s of a 0.63 s word_set_style (measured
+        2026-12-11). A Word quit since, or quit and started again, has
+        another process or none, so the server connects again, as it does
+        when pgrep finds none.
+        """
+        if not self._pids:
+            # Not known yet (Word launched by this server a moment ago):
+            # pgrep, as before.
+            return self._word_running()
+        for pid in self._pids:
+            try:
+                os.kill(pid, 0)
+            except PermissionError:
+                pass
+            except OSError:
+                continue
+            # A process of that number may be another program now, which the
+            # kernel names by its executable (proc_pidpath, no process
+            # started): Word quit, and its number given to something else.
+            path = _pid_path(pid)
+            if path is None or path.endswith("/Microsoft Word"):
+                return True
+        return False
 
     def connect(self, allow_launch: bool = False):
         import appscript
@@ -110,13 +164,14 @@ class MacWord(Worker):
         if not running:
             app.launch()
             self.launched_by_us = True
+            self._word_running()  # its process, for _still_running
         else:
             self.launched_by_us = False
         self.app = app
         return app
 
     def get_app(self, allow_launch: bool = False):
-        if self.app is not None and self._word_running():
+        if self.app is not None and self._still_running():
             return self.app
         self.app = None
         return self.connect(allow_launch)

@@ -79,6 +79,10 @@ BORDER_WIDTHS_MAC = {0.25: "line_width25_point", 0.5: "line_width50_point",
                      3.0: "line_width300_point", 4.5: "line_width450_point",
                      6.0: "line_width600_point"}
 WD_COLOR_AUTOMATIC = -16777216
+#: What Word answers for a colour that differs across a range (wdUndefined).
+#: As RGB it would be #7F9698, which Word cannot set: set, it reads automatic
+#: (measured on Word for Mac 16.114, 2026-12-11).
+WD_UNDEFINED = 9999999
 
 FONT_PROPS = (
     Prop("latin_font", "NameAscii", "ascii_name", "font"),
@@ -210,7 +214,9 @@ class FontSpec(Input):
     underline: Literal[tuple(UNDERLINES)] | None = None  # type: ignore[valid-type]
     underline_color: Trimmed | None = Field(None, pattern=r"^#?[0-9A-Fa-f]{6}$", description=(
         "#RRGGBB. On the Mac this needs ms-word-mcp's VBA bridge."))
-    color: Trimmed | None = Field(None, pattern=r"^#?[0-9A-Fa-f]{6}$", description="#RRGGBB.")
+    color: Trimmed | None = Field(None, pattern=r"^#?[0-9A-Fa-f]{6}$", description=(
+        "#RRGGBB. Read back, a theme colour, automatic or one that differs across "
+        "the text is null: it has no RGB of its own."))
     strikethrough: bool | None = None
     double_strikethrough: bool | None = None
     superscript: bool | None = None
@@ -370,9 +376,14 @@ def bgr(hex_color: str) -> int:
     return int(v[0:2], 16) | (int(v[2:4], 16) << 8) | (int(v[4:6], 16) << 16)
 
 
-def hex_of(value) -> str | None:
-    """#RRGGBB for a WdColor, or None for automatic (-16777216) and mixed."""
-    if not isinstance(value, int) or value < 0 or value > 0xFFFFFF:
+def hex_of(value, can_be_mixed: bool = True) -> str | None:
+    """#RRGGBB for a WdColor, or None for automatic (-16777216) and mixed.
+
+    Mixed is wdUndefined (9999999), which is also #7F9698 as a colour: a
+    shape's fill or line is one colour, so it passes can_be_mixed=False and
+    keeps a #7F9698 of its own."""
+    if (not isinstance(value, int) or value < 0 or value > 0xFFFFFF
+            or (can_be_mixed and value == WD_UNDEFINED)):
         return None
     return f"#{value & 0xFF:02X}{(value >> 8) & 0xFF:02X}{(value >> 16) & 0xFF:02X}"
 
@@ -887,16 +898,65 @@ def mac_read_shading(owner) -> str | None:
     return _mac_hex(shade.background_pattern_color.get())
 
 
-def mac_read(obj, props) -> dict:
+def mac_properties(obj) -> dict:
+    """Every property of `obj` in one Apple Event (`properties`), by name;
+    empty when Word does not answer it. Measured on Word 16.114 (2026-12-11):
+    for the 373 styles of a new document, their fonts and paragraph formats,
+    the 9,599 values read this way were each the one `get` of the property
+    answers, in 7.1 s against 79.7 s one by one."""
+    try:
+        return {getattr(key, "name", None): value
+                for key, value in obj.properties.get().items()}
+    except Exception:  # noqa: BLE001 - read one by one instead
+        return {}
+
+
+def mac_read(obj, props, known: dict | None = None) -> dict:
+    """The props of `obj`; those in `known` (mac_properties) without asking
+    Word again."""
     out = {}
     for prop in props:
         if prop.mac is None:
             continue
         try:
-            out[prop.name] = _mac_read(prop, getattr(obj, prop.mac).get())
+            raw = known[prop.mac] if known and prop.mac in known else getattr(obj, prop.mac).get()
+            out[prop.name] = _mac_read(prop, raw)
         except Exception:  # noqa: BLE001
             continue
+    if out.get("color") is not None and not _mac_color_is_rgb(obj, known):
+        out["color"] = None
     return out
+
+
+def _mac_color_is_rgb(font, known: dict | None) -> bool:
+    """Whether a font's `color` is its own RGB, as Windows gives one.
+
+    Measured on Word 16.114 (2026-12-11), a font's `color` answers something
+    for every text; `color index` and `color theme index` tell what it is:
+
+    - a theme colour (`color theme index` not `no theme color`): Word keeps
+      the theme's slot and tint (VBA's Color 0xD400BFFF for Heading 1), and
+      `color` its bytes as RGB, #FFBF00 for blue headings;
+    - automatic (`color index` `no highlight`): `color` black, like real black
+      (`color index` `black`);
+    - differing across the range (`color index` missing): `color` #7F9698,
+      VBA's wdUndefined.
+
+    None of them is the text's colour, so they read as None, as on Windows
+    (hex_of). A colour of the user's own has the nearest index (`blue` for
+    #1F6FD0).
+    """
+    known = known or {}
+
+    def get(name):
+        return known[name] if name in known else getattr(font, name).get()
+
+    try:
+        theme, index = get("color_theme_index"), get("color_index")
+    except Exception:  # noqa: BLE001 - nothing to tell it by: as read
+        return True
+    return _kname(theme) == "no_theme_color" and _kname(index) not in ("no_highlight",
+                                                                          "missing_value")
 
 
 def mac_apply_line_spacing(fmt, rule, value) -> None:
@@ -907,7 +967,11 @@ def mac_apply_line_spacing(fmt, rule, value) -> None:
         fmt.line_spacing.set(value * 12.0 if rule == "multiple" else value)
 
 
-def mac_read_line_spacing(fmt) -> dict:
-    name = _kname(fmt.line_spacing_rule.get())
+def mac_read_line_spacing(fmt, known: dict | None = None) -> dict:
+    known = known or {}
+    raw_rule = known["line_spacing_rule"] if "line_spacing_rule" in known \
+        else fmt.line_spacing_rule.get()
+    name = _kname(raw_rule)
     rule = next((k for k, v in LINE_SPACING_MAC.items() if v == name), None)
-    return describe_line_spacing(rule, fmt.line_spacing.get())
+    spacing = known["line_spacing"] if "line_spacing" in known else fmt.line_spacing.get()
+    return describe_line_spacing(rule, spacing)
