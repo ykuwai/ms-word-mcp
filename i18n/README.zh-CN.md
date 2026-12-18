@@ -11,6 +11,7 @@
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python"></a>
   <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078d4.svg" alt="Platform">
+  <a href="https://pepy.tech/projects/ms-word-mcp"><img src="https://static.pepy.tech/personalized-badge/ms-word-mcp?period=total&units=ABBREVIATION&left_color=BLACK&right_color=GREEN&left_text=downloads" alt="Downloads"></a>
 </p>
 
 <p align="center">
@@ -21,7 +22,7 @@
 
 这是一个 MCP（Model Context Protocol）服务器，让 AI 智能体能够控制正在运行的 Microsoft Word：在 Windows 上通过 COM，在 macOS 上通过 Apple Events。与 python-docx 这类基于文件的库不同，它直接在你打开的 Word 中工作；它在文档的别处写入时，你可以在同一个文档里继续打字。
 
-> **状态：** 早期版本（0.x）。工具名称和参数仍可能变化。
+> **状态：** 稳定版（1.x）。工具名称、参数和设置在整个 1.x 期间保持可用。参见[1.x 保持不变的内容](#-1x-保持不变的内容)。
 
 ## 🎬 演示
 
@@ -289,6 +290,19 @@ uv sync
 它不做的事：通过这些工具打开的文档不会进入 Word 的受保护的视图，所以只打开你自己也会打开的文档。
 
 报告漏洞请参阅 [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md)。
+
+## 🔒 1.x 保持不变的内容
+
+从 1.0 起，以下内容在每个 1.x 版本中都保持可用：
+
+- **工具名称及其参数。** 可能新增工具和可选参数，但不会重命名、删除，也不会把参数改为必填。
+- **工具返回结果中的字段。** 可能出现新字段，已有字段的名称和含义不变。
+- **目录模式：** `word_describe`、`word_run` 和 `word_run_steps`，以及步骤中的 `$prev` 和 `$N`。
+- **[高级配置](#-高级配置)中的设置**，包括名称、取值和默认值。
+
+要移除的内容会先在其说明和发布说明中标记为已弃用，并继续可用，最早在 2.0 才会移除。
+
+不在此范围内：消息和警告的措辞、VBA 桥中的宏（`WORD_VBA_BRIDGE` 设置本身在范围内）、面向第三方加载项的扩展（随加载项变化），以及 Word 本身在不同版本间的行为差异。
 
 <a id="macos-support"></a>
 

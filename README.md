@@ -11,6 +11,7 @@
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python"></a>
   <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078d4.svg" alt="Platform">
+  <a href="https://pepy.tech/projects/ms-word-mcp"><img src="https://static.pepy.tech/personalized-badge/ms-word-mcp?period=total&units=ABBREVIATION&left_color=BLACK&right_color=GREEN&left_text=downloads" alt="Downloads"></a>
 </p>
 
 <p align="center">
@@ -21,7 +22,7 @@
 
 An MCP (Model Context Protocol) server that gives AI agents control of a live Microsoft Word, over COM on Windows and Apple Events on macOS. Unlike file-based libraries such as python-docx, it works in the Word you have open, and you can keep typing while it writes elsewhere in the same document.
 
-> **Status:** early release (0.x). Tool names and arguments may still change.
+> **Status:** stable (1.x). Tool names, arguments and settings keep working through every 1.x release. See [What 1.x Keeps](#-what-1x-keeps).
 
 ## 🎬 Demo
 
@@ -287,6 +288,19 @@ What the server does about it:
 What it does not do: a document opened through these tools does not get Word's Protected View, so open only documents you would open yourself.
 
 To report a vulnerability, see [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md).
+
+## 🔒 What 1.x Keeps
+
+From 1.0, these keep working through every 1.x release:
+
+- **Tool names and their arguments.** New tools and new optional arguments are added; none is renamed, removed or made required.
+- **The fields of what a tool returns.** New fields may appear; the ones there keep their names and meaning.
+- **Catalog mode:** `word_describe`, `word_run` and `word_run_steps`, with `$prev` and `$N` in steps.
+- **The settings** in [Advanced Configuration](#-advanced-configuration), by name, value and default.
+
+Anything that is to go is first marked deprecated in its description and in the release notes, keeps working, and is removed no earlier than 2.0.
+
+Not covered: the wording of messages and warnings, the macros inside the VBA bridge (the `WORD_VBA_BRIDGE` setting itself is covered), extensions for third-party add-ins, which follow the add-in, and what Word itself does differently from one version to the next.
 
 ## 🍎 macOS Support
 

@@ -11,6 +11,7 @@
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python"></a>
   <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078d4.svg" alt="Platform">
+  <a href="https://pepy.tech/projects/ms-word-mcp"><img src="https://static.pepy.tech/personalized-badge/ms-word-mcp?period=total&units=ABBREVIATION&left_color=BLACK&right_color=GREEN&left_text=downloads" alt="Downloads"></a>
 </p>
 
 <p align="center">
@@ -21,7 +22,7 @@
 
 Un servidor MCP (Model Context Protocol) que da a los agentes de IA control sobre un Microsoft Word en ejecución, mediante COM en Windows y Apple Events en macOS. A diferencia de las bibliotecas que trabajan con archivos, como python-docx, trabaja en el Word que tienes abierto, y puedes seguir escribiendo mientras él escribe en otra parte del mismo documento.
 
-> **Estado:** versión inicial (0.x). Los nombres y argumentos de las herramientas aún pueden cambiar.
+> **Estado:** estable (1.x). Los nombres de las herramientas, sus argumentos y los ajustes siguen funcionando en todas las versiones 1.x. Consulta [Lo que mantiene 1.x](#-lo-que-mantiene-1x).
 
 ## 🎬 Demostración
 
@@ -289,6 +290,19 @@ Lo que hace el servidor al respecto:
 Lo que no hace: un documento abierto mediante estas herramientas no recibe la Vista protegida de Word, así que abre solo documentos que abrirías tú mismo.
 
 Para informar de una vulnerabilidad, consulta [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md).
+
+## 🔒 Lo que mantiene 1.x
+
+Desde 1.0, esto sigue funcionando en todas las versiones 1.x:
+
+- **Los nombres de las herramientas y sus argumentos.** Se añaden herramientas y argumentos opcionales nuevos; ninguno se renombra, se elimina ni pasa a ser obligatorio.
+- **Los campos de lo que devuelve una herramienta.** Pueden aparecer campos nuevos; los existentes conservan su nombre y su significado.
+- **El modo catálogo:** `word_describe`, `word_run` y `word_run_steps`, con `$prev` y `$N` en los pasos.
+- **Los ajustes** de [Configuración avanzada](#-configuración-avanzada), por nombre, valor y valor predeterminado.
+
+Lo que vaya a desaparecer se marca primero como obsoleto en su descripción y en las notas de la versión, sigue funcionando y no se elimina antes de 2.0.
+
+No se incluyen: la redacción de mensajes y avisos, las macros internas del puente VBA (el ajuste `WORD_VBA_BRIDGE` sí se incluye), las extensiones para complementos de terceros, que siguen al complemento, y lo que Word hace de forma distinta de una versión a otra.
 
 <a id="macos-support"></a>
 

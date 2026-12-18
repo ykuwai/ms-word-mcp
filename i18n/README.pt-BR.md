@@ -11,6 +11,7 @@
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python"></a>
   <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078d4.svg" alt="Platform">
+  <a href="https://pepy.tech/projects/ms-word-mcp"><img src="https://static.pepy.tech/personalized-badge/ms-word-mcp?period=total&units=ABBREVIATION&left_color=BLACK&right_color=GREEN&left_text=downloads" alt="Downloads"></a>
 </p>
 
 <p align="center">
@@ -21,7 +22,7 @@
 
 Um servidor MCP (Model Context Protocol) que dá a agentes de IA o controle de um Microsoft Word aberto, via COM no Windows e via Apple Events no macOS. Ao contrário de bibliotecas que trabalham com arquivos, como a python-docx, ele trabalha no Word que você tem aberto, e você pode continuar digitando enquanto ele escreve em outro ponto do mesmo documento.
 
-> **Status:** versão inicial (0.x). Nomes e argumentos das ferramentas ainda podem mudar.
+> **Status:** estável (1.x). Nomes das ferramentas, argumentos e configurações continuam funcionando em todas as versões 1.x. Veja [O que a 1.x mantém](#-o-que-a-1x-mantém).
 
 ## 🎬 Demonstração
 
@@ -289,6 +290,19 @@ O que o servidor faz a respeito:
 O que ele não faz: um documento aberto por estas ferramentas não recebe o Modo de Exibição Protegido do Word, então abra apenas documentos que você mesmo abriria.
 
 Para relatar uma vulnerabilidade, veja [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md).
+
+## 🔒 O que a 1.x mantém
+
+A partir da 1.0, isto continua funcionando em todas as versões 1.x:
+
+- **Nomes das ferramentas e seus argumentos.** Ferramentas e argumentos opcionais novos podem ser adicionados; nenhum é renomeado, removido ou tornado obrigatório.
+- **Os campos do que uma ferramenta retorna.** Campos novos podem aparecer; os existentes mantêm nome e significado.
+- **O modo catálogo:** `word_describe`, `word_run` e `word_run_steps`, com `$prev` e `$N` nas etapas.
+- **As configurações** de [Configuração avançada](#-configuração-avançada), por nome, valor e padrão.
+
+O que for sair é primeiro marcado como obsoleto na descrição e nas notas da versão, continua funcionando e não é removido antes da 2.0.
+
+Não estão incluídos: o texto de mensagens e avisos, as macros internas da ponte VBA (a configuração `WORD_VBA_BRIDGE` em si está incluída), as extensões para suplementos de terceiros, que acompanham o suplemento, e o que o próprio Word faz de forma diferente de uma versão para outra.
 
 <a id="macos-support"></a>
 

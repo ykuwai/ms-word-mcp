@@ -11,6 +11,7 @@
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python"></a>
   <a href="https://github.com/ykuwai/ms-word-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078d4.svg" alt="Platform">
+  <a href="https://pepy.tech/projects/ms-word-mcp"><img src="https://static.pepy.tech/personalized-badge/ms-word-mcp?period=total&units=ABBREVIATION&left_color=BLACK&right_color=GREEN&left_text=downloads" alt="Downloads"></a>
 </p>
 
 <div dir="rtl">
@@ -23,7 +24,7 @@
 
 שרת MCP (Model Context Protocol) שנותן לסוכני AI שליטה ב־Microsoft Word פתוח, דרך COM ב־Windows ודרך Apple Events ב־macOS. בניגוד לספריות שעובדות על קבצים, כמו python-docx, השרת הזה פועל ב־Word שפתוח אצלכם, ואפשר להמשיך להקליד בזמן שהוא כותב במקום אחר באותו מסמך.
 
-> **מצב:** גרסה מוקדמת (0.x). שמות הכלים והארגומנטים עוד עשויים להשתנות.
+> **מצב:** גרסה יציבה (1.x). שמות הכלים, הארגומנטים וההגדרות ממשיכים לעבוד לאורך כל גרסאות 1.x. ראו [מה נשמר ב־1.x](#-מה-נשמר-ב1x).
 
 ## 🎬 הדגמה
 
@@ -291,6 +292,19 @@ AI שמשתמש בכלים האלה יכול לקרוא ולשנות כל מסמ
 מה הוא לא עושה: מסמך שנפתח דרך הכלים האלה לא מקבל את התצוגה המוגנת (Protected View) של Word, לכן פתחו רק מסמכים שהייתם פותחים בעצמכם.
 
 לדיווח על פגיעות, ראו [SECURITY.md](https://github.com/ykuwai/ms-word-mcp/blob/main/SECURITY.md).
+
+## 🔒 מה נשמר ב־1.x
+
+החל מ־1.0, הדברים הבאים ממשיכים לעבוד בכל גרסה של 1.x:
+
+- **שמות הכלים והארגומנטים שלהם.** כלים וארגומנטים אופציונליים חדשים עשויים להתווסף; אף אחד לא ישנה שם, לא יוסר ולא יהפוך לחובה.
+- **השדות במה שכלי מחזיר.** שדות חדשים עשויים להופיע; הקיימים שומרים על שמם ועל משמעותם.
+- **מצב קטלוג:** `word_describe`, `word_run` ו־`word_run_steps`, עם ‎`$prev`‎ ו־‎`$N`‎ בשלבים.
+- **ההגדרות** שב[הגדרות מתקדמות](#-הגדרות-מתקדמות), לפי שם, ערך וברירת מחדל.
+
+מה שעומד לצאת מסומן קודם כמיושן בתיאור שלו ובהערות הגרסה, ממשיך לעבוד, ולא יוסר לפני 2.0.
+
+לא כלול: נוסח ההודעות והאזהרות, המאקרו שבתוך גשר ה־VBA (ההגדרה `WORD_VBA_BRIDGE` עצמה כלולה), הרחבות לתוספים של צד שלישי, שמשתנות יחד עם התוסף, ומה ש־Word עצמו עושה אחרת מגרסה לגרסה.
 
 <a id="macos-support"></a>
 
