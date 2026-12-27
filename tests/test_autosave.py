@@ -1,4 +1,4 @@
-"""A document with AutoSave on answers `autosave: true` instead of `saved`, so
+"""A document with AutoSave on answers `autosave: true` beside `saved`, so
 that nobody is told that a document Word saves by itself is unsaved."""
 
 from types import SimpleNamespace
@@ -12,10 +12,10 @@ MAC_DOC = SimpleNamespace(saved=SimpleNamespace(get=lambda: False))
 
 
 @pytest.mark.parametrize("on", [True, -1])
-def test_info_says_autosave_in_place_of_saved(word, on):
+def test_a_document_word_saves_answers_autosave(word, on):
     word.doc.Saved, word.doc.AutoSaveOn = False, on
     assert documents._doc_summary(word.doc)["autosave"] is True
-    assert "saved" not in documents._doc_summary(word.doc)
+    assert documents._doc_summary(word.doc)["saved"] is False
 
 
 def test_a_document_the_user_saves_answers_saved(word):
@@ -37,7 +37,7 @@ def asked(monkeypatch):
 
 
 def test_the_mac_asks_the_bridge(asked):
-    assert _autosave.mac_save_state(MAC_DOC, URL) == {"autosave": True}
+    assert _autosave.mac_save_state(MAC_DOC, URL) == {"saved": False, "autosave": True}
     assert asked == [(URL, [("get", "", "AutoSaveOn")])]
 
 

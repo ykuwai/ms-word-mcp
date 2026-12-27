@@ -3,7 +3,7 @@
 With AutoSave on (a document on OneDrive or SharePoint), ``Saved`` is false for
 a moment after every change and says nothing the user has to act on, yet a model
 that reads it tells them the document is not saved. Such a document answers
-``autosave: true`` in place of ``saved``.
+``autosave: true`` beside ``saved``, which 1.x keeps in its results.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 def _state(on, saved) -> dict:
-    return {"autosave": True} if on in (True, -1) else {"saved": bool(saved)}
+    return {"saved": bool(saved), **({"autosave": True} if on in (True, -1) else {})}
 
 
 def com_save_state(doc) -> dict:

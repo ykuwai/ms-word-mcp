@@ -237,7 +237,7 @@ user to stop typing. If the user asks that their window not move, call
    out. Use it after layout changes, equations and lists; reading the text
    back cannot show a layout that broke.
 6. Save with `word_save_document`. A document with `autosave: true` is saved
-   by Word itself: do not tell the user it is unsaved or offer to save it.
+   by Word itself, whatever `saved` says: do not tell the user it is unsaved or offer to save it.
 
 ## Fixing an existing document
 
