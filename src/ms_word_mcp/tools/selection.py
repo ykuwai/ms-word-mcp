@@ -110,10 +110,9 @@ def _mac_get_selection():
     story = mac_story(m._name(sel.story_type.get()))
     paragraphs = (_paragraphs(lambda at: int(doc.create_range(start=0, end_=at).count(each=k.paragraph)),
                               start, end) if story == "main" else None)
-    summary = m._summary(doc)
-    return selection_answer(summary["name"], summary["full_name"], story, start, end,
+    return selection_answer(doc.name.get(), m._full(doc), story, start, end,
                             sel.content.get(), paragraphs,
-                            _target_full_name(lambda d: m._summary(d)["full_name"]))
+                            _target_full_name(m._full))
 
 
 def register(mcp) -> None:

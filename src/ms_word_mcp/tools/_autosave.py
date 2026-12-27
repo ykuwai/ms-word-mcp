@@ -9,26 +9,8 @@ that reads it tells them the document is not saved. Such a document answers
 from __future__ import annotations
 
 import logging
-from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
-
-
-@contextmanager
-def left_saved(read, write):
-    """A saved document stays saved over a read that marks it changed.
-
-    Counting a document's words or pages turns ``Saved`` false though nothing
-    was edited (measured on Word for Mac 16.118): the user is asked to save on
-    closing, and with AutoSave on Word writes the file again. ``read`` gives
-    ``Saved`` and ``write`` sets it; a document with changes keeps them unsaved.
-    """
-    was = read()
-    try:
-        yield
-    finally:
-        if was and not read():
-            write(True)
 
 
 def _state(on, saved) -> dict:

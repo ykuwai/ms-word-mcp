@@ -2,10 +2,11 @@
 that nobody is told that a document Word saves by itself is unsaved."""
 
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
-from ms_word_mcp.tools import _autosave, _vba, documents
+from ms_word_mcp.tools import _autosave, _vba, documents, text
 
 URL = "https://d.docs.live.net/1/Report.docx"
 MAC_DOC = SimpleNamespace(saved=SimpleNamespace(get=lambda: False))
@@ -53,24 +54,15 @@ def test_without_the_bridge_it_is_answered_like_off(monkeypatch):
     assert _autosave.mac_save_state(MAC_DOC, URL) == {"saved": False}
 
 
-class _CountedDoc:
-    """Counting its words marks it changed, as Word does."""
+def test_reading_the_info_does_not_mark_the_document_saved(word):
+    """The user may type while Word counts: a document marked saved then would
+    close without asking, and what they typed would be lost."""
+    doc = word.doc = MagicMock(Saved=True, AutoSaveOn=False)
 
-    def __init__(self, saved):
-        self.Saved = saved
+    def count(what):
+        doc.Saved = False
+        return 1
 
-    def count(self):
-        self.Saved = False
-
-    def read(self):
-        with _autosave.left_saved(lambda: self.Saved, lambda v: setattr(self, "Saved", v)):
-            self.count()
-        return self.Saved
-
-
-def test_counting_words_leaves_a_saved_document_saved():
-    assert _CountedDoc(True).read() is True
-
-
-def test_a_document_with_changes_stays_unsaved():
-    assert _CountedDoc(False).read() is False
+    doc.ComputeStatistics = count
+    text._get_document_info_impl()
+    assert doc.Saved is False
