@@ -10,6 +10,7 @@ from pydantic import Field, field_validator, model_validator
 
 from .. import backend
 from ..backend.com import names_of
+from ._autosave import com_save_state
 from ._common import READ_ONLY, WRITES, DESTRUCTIVE, Input, Trimmed, annotations, call, local_path
 
 # WdSaveFormat values for the formats save-as takes, by file extension.
@@ -42,7 +43,7 @@ def vba_bridge_version(word) -> str | None:
 
 def _doc_summary(doc) -> dict:
     name, full_name = names_of(doc)
-    return {"name": name, "full_name": full_name, "saved": bool(doc.Saved),
+    return {"name": name, "full_name": full_name, **com_save_state(doc),
             "read_only": bool(doc.ReadOnly)}
 
 
@@ -332,7 +333,8 @@ def register(mcp) -> None:
 
     @mcp.tool(name="word_list_documents", annotations=annotations("List documents", READ_ONLY))
     async def word_list_documents() -> str:
-        """The documents open in Word, with their full paths and whether each is saved."""
+        """The documents open in Word, with their full paths and whether each is saved
+        (`autosave`: Word saves it by itself)."""
         return await call(_list_documents_impl)
 
     @mcp.tool(name="word_activate_document",

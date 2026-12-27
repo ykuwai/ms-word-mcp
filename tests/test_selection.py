@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ms_word_mcp.tools import mac, selection
+from ms_word_mcp.tools import _vba, mac, selection
 
 
 # -- shared ----------------------------------------------------------------------------
@@ -101,9 +101,13 @@ class _V:
         return self.v
 
 
-def test_on_the_mac_the_selection_is_read(monkeypatch):
-    starts = [0, 7, 25]
-    doc = SimpleNamespace(create_range=lambda start, end_: SimpleNamespace(
+def test_on_the_mac_the_selection_is_read_without_the_bridge(monkeypatch):
+    # A document on OneDrive, whose AutoSave state would be asked of the bridge:
+    # loading it opens a document, which could move the selection.
+    starts, asked = [0, 7, 25], []
+    monkeypatch.setattr(_vba, "batch", lambda *a: asked.append(a))
+    doc = SimpleNamespace(name=_V("Report.docx"), saved=_V(True), read_only=_V(False),
+                          posix_full_name=_V("/Users/a/OneDrive/Report.docx"), create_range=lambda start, end_: SimpleNamespace(
         count=lambda each: sum(1 for s in starts if s < end_) or 1))
     sel = SimpleNamespace(document=SimpleNamespace(name=_V("Report.docx")), selection_start=_V(7),
                           selection_end=_V(25), story_type=_V("main_text_story"),
@@ -111,8 +115,9 @@ def test_on_the_mac_the_selection_is_read(monkeypatch):
     app = SimpleNamespace(count=lambda each: 1, selection=sel, documents={"Report.docx": doc})
     monkeypatch.setattr(mac, "_k", lambda: SimpleNamespace(document="document", paragraph="paragraph"))
     monkeypatch.setattr(mac, "_name", lambda v: v)
-    monkeypatch.setattr(mac, "_summary", lambda d: {"name": "Report.docx", "full_name": "/d/Report.docx"})
     monkeypatch.setattr(selection.backend, "word", SimpleNamespace(get_app=lambda: app, document=lambda: doc))
     out = selection._mac_get_selection()
     assert (out["start"], out["end"], out["text"], out["story"]) == (2, 2, "Second paragraph.", "main")
     assert "note" not in out
+    assert out["full_name"] == "/Users/a/OneDrive/Report.docx"
+    assert asked == []

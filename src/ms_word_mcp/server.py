@@ -27,7 +27,7 @@ except ModuleNotFoundError:
     from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
-from . import backend
+from . import __version__, backend
 from .backend import call_document
 from .tools._common import DESTRUCTIVE, READ_ONLY, annotations
 
@@ -236,7 +236,8 @@ user to stop typing. If the user asks that their window not move, call
 5. Look at the result: `word_get_page_image` shows a page as Word lays it
    out. Use it after layout changes, equations and lists; reading the text
    back cannot show a layout that broke.
-6. Save with `word_save_document`.
+6. Save with `word_save_document`. A document with `autosave: true` is saved
+   by Word itself, whatever `saved` says: do not tell the user it is unsaved or offer to save it.
 
 ## Fixing an existing document
 
@@ -315,6 +316,9 @@ mainly Latin document. East Asian layouts measure spacing in grid lines
 """
 
 mcp = WordServer("ms_word_mcp", lifespan=app_lifespan, instructions=INSTRUCTIONS)
+# The handshake's serverInfo.version. mcp 1.x's FastMCP takes no `version`
+# argument, so it is set where both lines keep it: on the low-level server.
+(getattr(mcp, "_lowlevel_server", None) or mcp._mcp_server).version = __version__
 
 from .tools import (  # noqa: E402,F401 - mac registers the Mac halves
     checks, comments, content_controls, documents, edit, equations, fields, formatting, links,
