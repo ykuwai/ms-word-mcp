@@ -27,6 +27,7 @@ from .. import backend
 from . import documents, edit, formatting
 from . import shapes as shapes_tools
 from . import text as text_tools
+from ._autosave import mac_save_state
 from ._common import mac_impl
 from . import _props as P
 from ._word import BUILTIN_STYLES, expand_ruby, inside_spans, spacing_in_lines, tracked_text
@@ -243,7 +244,7 @@ def _full(doc) -> str:
 def _summary(doc) -> dict:
     full = _full(doc)
     return {"name": doc.name.get(), "full_name": full,
-            "saved": bool(doc.saved.get()),
+            **mac_save_state(doc, full),
             "read_only": bool(doc.read_only.get()) or _kept_read_only(full)}
 
 
