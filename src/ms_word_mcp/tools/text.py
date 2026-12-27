@@ -14,7 +14,7 @@ from pydantic import Field, model_validator
 
 from .. import backend
 from ..backend.com import names_of
-from ._autosave import com_save_state
+from ._autosave import com_save_state, left_saved
 from ._common import DESTRUCTIVE, READ_ONLY, WRITES, Input, Trimmed, annotations, call, follow
 from .shapes import leading_anchors
 from ._word import (
@@ -36,15 +36,17 @@ def _get_document_info_impl():
     doc = backend.word.document()
     sections = doc.Sections
     setup = doc.PageSetup
+    with left_saved(lambda: doc.Saved, lambda value: setattr(doc, "Saved", value)):
+        counts = {name: doc.ComputeStatistics(what) for name, what in (
+            ("pages", WD_STATISTIC_PAGES), ("words", WD_STATISTIC_WORDS),
+            ("characters", WD_STATISTIC_CHARACTERS))}
     return {
         "success": True,
         "name": names_of(doc)[0],
         "full_name": names_of(doc)[1],
         **com_save_state(doc),
         "paragraphs": doc.Paragraphs.Count,
-        "pages": doc.ComputeStatistics(WD_STATISTIC_PAGES),
-        "words": doc.ComputeStatistics(WD_STATISTIC_WORDS),
-        "characters": doc.ComputeStatistics(WD_STATISTIC_CHARACTERS),
+        **counts,
         "sections": sections.Count,
         "tables": doc.Tables.Count,
         "page": {"width_pt": setup.PageWidth, "height_pt": setup.PageHeight,

@@ -51,3 +51,26 @@ def test_without_the_bridge_it_is_answered_like_off(monkeypatch):
         raise _vba.Unavailable("no bridge")
     monkeypatch.setattr(_vba, "batch", refuse)
     assert _autosave.mac_save_state(MAC_DOC, URL) == {"saved": False}
+
+
+class _CountedDoc:
+    """Counting its words marks it changed, as Word does."""
+
+    def __init__(self, saved):
+        self.Saved = saved
+
+    def count(self):
+        self.Saved = False
+
+    def read(self):
+        with _autosave.left_saved(lambda: self.Saved, lambda v: setattr(self, "Saved", v)):
+            self.count()
+        return self.Saved
+
+
+def test_counting_words_leaves_a_saved_document_saved():
+    assert _CountedDoc(True).read() is True
+
+
+def test_a_document_with_changes_stays_unsaved():
+    assert _CountedDoc(False).read() is False
