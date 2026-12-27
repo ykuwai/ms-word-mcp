@@ -27,7 +27,7 @@ from .. import backend
 from . import documents, edit, formatting
 from . import shapes as shapes_tools
 from . import text as text_tools
-from ._autosave import left_saved, mac_save_state
+from ._autosave import mac_save_state
 from ._common import mac_impl
 from . import _props as P
 from ._word import BUILTIN_STYLES, expand_ruby, inside_spans, spacing_in_lines, tracked_text
@@ -386,11 +386,12 @@ def get_document_info():
     k = _k()
     doc = backend.word.document()
     setup = doc.page_setup
-    with left_saved(doc.saved.get, doc.saved.set):
-        counts = {name: doc.compute_statistics(statistic=what) for name, what in (
-            ("pages", k.statistic_pages), ("words", k.statistic_words),
-            ("characters", k.statistic_characters))}
-    return {"success": True, **_summary(doc), "paragraphs": _count(doc), **counts,
+    # Counting marks a saved document changed (Word for Mac 16.118). It stays so:
+    # what the user types meanwhile does too, and setting `saved` would lose it.
+    return {"success": True, **_summary(doc), "paragraphs": _count(doc),
+            "pages": doc.compute_statistics(statistic=k.statistic_pages),
+            "words": doc.compute_statistics(statistic=k.statistic_words),
+            "characters": doc.compute_statistics(statistic=k.statistic_characters),
             "page": {"width_pt": setup.page_width.get(),
                      "height_pt": setup.page_height.get(),
                      "margins_pt": {"top": setup.top_margin.get(),
